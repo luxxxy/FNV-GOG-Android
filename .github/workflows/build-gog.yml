@@ -97,7 +97,7 @@ jobs:
             $source = $source.Replace($needle, $method + $needle)
           }
           $nl = [Environment]::NewLine
-          $call = "        installBundledDirectXDll(path)" + $nl
+          $call = "        installBundledDirectXDll(path);" + $nl
           $pathLine = '        String path = prefs.getString("folder", null);' + $nl
           if (-not $source.Contains($call) -and $source.Contains($pathLine)) {
             $source = $source.Replace($pathLine, $pathLine + $call)
