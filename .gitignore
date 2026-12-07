@@ -1,0 +1,8 @@
+# User-owned game files and private build outputs
+game/
+input/
+port/analysis/
+port/gen/
+port/Fallout-debug.apk
+port/android/.gradle/
+port/android/app/build/
