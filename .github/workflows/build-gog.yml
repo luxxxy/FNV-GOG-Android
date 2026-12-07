@@ -62,6 +62,48 @@ jobs:
           if (-not $dll) { throw "d3dx9_38.dll was not present in Microsoft's x86 DirectX package." }
           Copy-Item $dll.FullName "game\d3dx9_38.dll" -Force
 
+      - name: Bundle DirectX runtime DLL and install it automatically
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $assets = "port/android/app/src/main/assets"
+          New-Item -ItemType Directory -Force $assets | Out-Null
+          Copy-Item "game/d3dx9_38.dll" (Join-Path $assets "d3dx9_38.dll") -Force
+
+          $java = "port/android/app/src/main/java/com/tj/oblivion/LauncherActivity.java"
+          $source = [IO.File]::ReadAllText($java)
+          $methodMarker = "    private void installBundledDirectXDll(String path) {"
+          if (-not $source.Contains($methodMarker)) {
+            $method = @'
+    /* The DirectX helper is supplied by this APK for GOG installs that omit it. */
+    private void installBundledDirectXDll(String path) {
+        if (path == null) return;
+        File dir = new File(path);
+        if (!dir.isDirectory() || findCi(dir, "d3dx9_38.dll") != null) return;
+        File target = new File(dir, "d3dx9_38.dll");
+        try (java.io.InputStream in = getAssets().open("d3dx9_38.dll");
+             FileOutputStream out = new FileOutputStream(target)) {
+            byte[] buffer = new byte[8192];
+            for (int n; (n = in.read(buffer)) != -1; ) out.write(buffer, 0, n);
+        } catch (Exception e) {
+            folderStatus.setText("Could not install bundled DirectX file: " + e.getMessage());
+        }
+    }
+
+'@
+            $needle = "    private void refreshFolder() {"
+            if (-not $source.Contains($needle)) { throw "Could not locate refreshFolder() in LauncherActivity.java" }
+            $source = $source.Replace($needle, $method + $needle)
+          }
+          $nl = [Environment]::NewLine
+          $call = "        installBundledDirectXDll(path)" + $nl
+          $pathLine = '        String path = prefs.getString("folder", null);' + $nl
+          if (-not $source.Contains($call) -and $source.Contains($pathLine)) {
+            $source = $source.Replace($pathLine, $pathLine + $call)
+          }
+          if (-not $source.Contains($call)) { throw "Could not add automatic DirectX DLL installation call" }
+          [IO.File]::WriteAllText($java, $source, [Text.UTF8Encoding]::new($false))
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
