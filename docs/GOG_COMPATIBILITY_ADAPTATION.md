@@ -1,32 +1,53 @@
 # GOG compatibility adaptation
 
-## Selected source base
+## Selected port
 
-Use [ImpulsiveFun/Impulse-FONV](https://github.com/ImpulsiveFun/Impulse-FONV) as the implementation base. Its repository declares the MIT license; retain its copyright and license notices when adapting source.
+This repository now pins the actual Android port you selected as a Git submodule:
 
-Do **not** copy implementation files or binaries from [ttom795/Fallout_Android](https://github.com/ttom795/Fallout_Android): its repository-level notice says only files explicitly identified as open source are licensed for reuse, and the checked FalloutNV-specific files are not separately marked as open source.
+- Upstream: https://github.com/ttom795/Fallout_Android
+- Local path: `port/`
+- Pinned upstream commit: `77dfd95a5b347485a214aa8867fbd6abe3479298`
 
-## GOG executable path
+The upstream repository's top-level licence is mixed: only source files explicitly identified as open source may be reused; its release APKs and proprietary additions are restricted. This project therefore links the upstream repository as a submodule and does not copy or redistribute its binaries or unmarked implementation files. All upstream notices remain in the submodule.
 
-Impulse-FONV's build pipeline expects an unencrypted 32-bit Windows Fallout: New Vegas executable. A DRM-free GOG executable is therefore a candidate input: it should be passed directly to the preparation step, without SteamStub unpacking.
+## What the upstream code already supports
 
-Important: the upstream build guide documents one tested executable SHA-256:
+The upstream New Vegas regeneration script, `tools/regen_gen_falloutnv.py`, already has a DRM-free executable path:
 
-`19406942e48724d797300c4ea6be9ac69a32f670b8c35db09279a2258422739f`
+- If the EXE has a SteamStub `.bind` section, it unpacks the Steam wrapper first.
+- If the EXE is DRM-free (including a candidate GOG EXE), it lifts the EXE directly.
+- It regenerates native code from the exact supplied EXE and the required DLLs.
 
-It explicitly says other executable hashes are unverified. Do not add a GOG hash to an accepted list or claim compatibility until the exact GOG executable passes validation and native-code generation.
+The remaining GOG-specific blocker is the Android launcher's executable SHA-1 allow-list in `android/app/build.gradle`. The upstream file currently lists the two tested Steam EXE hashes. A GOG EXE regenerated into `gen/` would still be rejected by the launcher until its own SHA-1 is added.
 
-## Adaptation steps
+## GOG build adaptation added here
 
-1. Base the Android app, launcher, runtime, and build scripts on the MIT-licensed Impulse-FONV source.
-2. Keep the SteamStub unpacker out of the GOG path. Only Steam-protected inputs should go through a SteamStub removal step.
-3. Validate the user's own GOG `FalloutNV.exe` as a 32-bit PE32 executable with unencrypted executable sections.
-4. Run the upstream preparation pipeline against that exact executable. Keep generated native code and all game files private and out of Git history.
-5. Record the executable SHA-256 in the generated build metadata, then package the playable APK and private game-data ZIP from the same installation.
-6. Build and test the Android ARM64 APK. A successful setup-checker build is not evidence that the playable APK works.
+Run `build_gog_windows.bat GAME_FOLDER` from a Windows build environment after cloning this repository with its submodule. The wrapper:
 
-## Current repository state
+1. Calculates SHA-1 of that exact `GAME_FOLDER/FalloutNV.exe`.
+2. Adds that hash to the New Vegas allow-list in the submodule's Gradle configuration without removing the known Steam hashes.
+3. Calls the upstream New Vegas build script, which regenerates native code from the supplied game folder when needed and builds the Android APK.
 
-This private repository currently contains this adaptation document only. The Android runtime, launcher, Ghidra scripts, Gradle project, and build pipeline have not yet been imported. No APK has been built.
+This wrapper does not patch or replace the user's game executable. It does not claim that a GOG executable has been tested; it only removes the launcher's hard-coded Steam-only hash restriction for the exact EXE being built.
 
-The upstream build guide requires a Windows build environment and the user's own game executable and data. A GitHub Actions Windows runner can host build tools, but the game input must first be made available to that runner through a private, controlled upload. Do not put game files, saves, generated game code, or a playable APK in public artifacts.
+## Required game files
+
+The upstream README requires these files in the supplied game folder:
+
+- `FalloutNV.exe`
+- `d3dx9_38.dll` (32-bit; may be in the game's redist folder)
+- `binkw32.dll`
+- `libvorbis.dll`
+- `libvorbisfile.dll`
+
+The complete `Data/` folder and the game's INI/assets are also required on the phone for gameplay. Keep game files, generated native code, saves, and APKs out of this Git repository.
+
+## Current status and limitations
+
+- [x] Pin the selected Android port as a submodule.
+- [x] Add a GOG-aware Windows build wrapper that registers the exact executable SHA-1.
+- [ ] Run the wrapper against the user's actual GOG installation.
+- [ ] Verify native-code generation and compile the APK.
+- [ ] Install and test on the user's POCO M8.
+
+No APK has been built or GOG executable tested yet. The wrapper still requires a Windows build environment and the user's own game files. A GitHub Actions build is possible only after the private game input can be supplied securely to the runner; the game files must not be committed to this repository or exposed in public artifacts.
