@@ -31,8 +31,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
 if errorlevel 1 exit /b 1
 echo.
 echo Removing any stale generated code so this APK is rebuilt from the selected GOG executable...
-if exist "%PORT_DIR%\\gen" rmdir /s /q "%PORT_DIR%\\gen"
-if exist "%PORT_DIR%\\analysis" rmdir /s /q "%PORT_DIR%\\analysis"
+if exist "%PORT_DIR%\gen" rmdir /s /q "%PORT_DIR%\gen"
+if exist "%PORT_DIR%\analysis" rmdir /s /q "%PORT_DIR%\analysis"
 echo Starting the upstream Android build. GOG code generation runs from your own game files.
 call "%PORT_DIR%\build_windows_falloutnv.bat" "%GAME_DIR%"
 exit /b %errorlevel%
