@@ -46,7 +46,7 @@ jobs:
           $extractDir = Join-Path $env:RUNNER_TEMP "directx_x86"
           Invoke-WebRequest -Uri "https://download.microsoft.com/download/8/4/a/84a35bf1-dafe-4ae8-82af-ad2ae20b6b14/directx_Jun2010_redist.exe" -OutFile $dxExe
           $actual = (Get-FileHash -LiteralPath $dxExe -Algorithm SHA1).Hash.ToLower()
-          if ($actual -ne "f8f1217f666bf2f6863631a7d5e5fb3a8d1542df") {
+          if ($actual -ne "7e5d2e5e1a13fbc47f990cc55cbdb428cd12f759") {
             throw "Microsoft DirectX redistributable SHA-1 mismatch: $actual"
           }
           $sevenZip = Join-Path $env:ProgramFiles "7-Zip\7z.exe"
