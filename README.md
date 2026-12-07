@@ -37,3 +37,6 @@ The APK is built from the uploaded executable and DLLs. It has not yet been buil
 ## Runtime game files
 
 After installing the APK, copy the complete GOG game folder (including `Data/`, INI files, and the required DLLs) to phone storage outside `Android/data`, then select that folder in the port's launcher.
+
+
+Build workflow checksum updated after validating the Microsoft DirectX download on GitHub Actions.
