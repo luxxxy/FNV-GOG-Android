@@ -46,8 +46,9 @@ The complete `Data/` folder and the game's INI/assets are also required on the p
 
 - [x] Pin the selected Android port as a submodule.
 - [x] Add a GOG-aware Windows build wrapper that registers the exact executable SHA-1.
-- [ ] Run the wrapper against the user's actual GOG installation.
+- [x] Add a private Windows Actions workflow for the build inputs.
+- [ ] Upload the user's five build input files in a private release asset and run the workflow.
 - [ ] Verify native-code generation and compile the APK.
 - [ ] Install and test on the user's POCO M8.
 
-No APK has been built or GOG executable tested yet. The wrapper still requires a Windows build environment and the user's own game files. A GitHub Actions build is possible only after the private game input can be supplied securely to the runner; the game files must not be committed to this repository or exposed in public artifacts.
+No APK has been built or GOG executable tested yet. The wrapper still requires a Windows build environment and the user's own game files. A private Windows GitHub Actions workflow is now present. It downloads a ZIP named `fnv-gog-build-input.zip` from a private release asset, builds on a Windows runner, and publishes only the APK as a private workflow artifact. The game files must not be committed to this repository or exposed in public artifacts.
