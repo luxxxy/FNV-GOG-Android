@@ -54,10 +54,10 @@ jobs:
           New-Item -ItemType Directory -Force $dxDir, $extractDir | Out-Null
           & $sevenZip x $dxExe "-o$dxDir" -y | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "Could not extract Microsoft's DirectX redistributable." }
-          $cab = Get-ChildItem -Path $dxDir -Filter "*x86.cab" -Recurse | Select-Object -First 1
-          if (-not $cab) { throw "The x86 DirectX CAB was not found." }
+          $cab = Get-ChildItem -Path $dxDir -Filter "JUN2008_d3dx9_38_x86.cab" -Recurse | Select-Object -First 1
+          if (-not $cab) { throw "JUN2008_d3dx9_38_x86.cab was not found in Microsoft DirectX package." }
           & expand.exe $cab.FullName "-F:d3dx9_38.dll" $extractDir | Out-Host
-          if ($LASTEXITCODE -ne 0) { throw "Could not extract d3dx9_38.dll from the DirectX CAB." }
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract d3dx9_38.dll from JUN2008_d3dx9_38_x86.cab." }
           $dll = Get-ChildItem -Path $extractDir -Filter "d3dx9_38.dll" -Recurse | Select-Object -First 1
           if (-not $dll) { throw "d3dx9_38.dll was not present in Microsoft's x86 DirectX package." }
           Copy-Item $dll.FullName "game\d3dx9_38.dll" -Force
