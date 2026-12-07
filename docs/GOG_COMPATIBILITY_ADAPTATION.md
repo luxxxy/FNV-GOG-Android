@@ -1,36 +1,32 @@
-# GOG compatibility adaptation plan
+# GOG compatibility adaptation
 
-Target: Fallout: New Vegas GOG 1.4.0.525, Android ARM64.
+## Selected source base
 
-## Findings from the upstream Android port
+Use [ImpulsiveFun/Impulse-FONV](https://github.com/ImpulsiveFun/Impulse-FONV) as the implementation base. Its repository declares the MIT license; retain its copyright and license notices when adapting source.
 
-The upstream port's own build instructions describe two executable paths:
+Do **not** copy implementation files or binaries from [ttom795/Fallout_Android](https://github.com/ttom795/Fallout_Android): its repository-level notice says only files explicitly identified as open source are licensed for reuse, and the checked FalloutNV-specific files are not separately marked as open source.
 
-- Steam 1.4.0.525: the executable has SteamStub protection and is unpacked before recompilation; the Android runtime also supports decrypting that SteamStub build at launch.
-- DRM-free GOG/Epic executable: the build generator lifts the executable directly, without running the SteamStub unpacker.
+## GOG executable path
 
-The launcher still validates the executable SHA-1. A DRM-free executable therefore needs both:
-1. Generated native code produced from that exact GOG executable and its matching game DLLs.
-2. That executable's SHA-1 added to the Fallout: New Vegas accepted-hash list.
+Impulse-FONV's build pipeline expects an unencrypted 32-bit Windows Fallout: New Vegas executable. A DRM-free GOG executable is therefore a candidate input: it should be passed directly to the preparation step, without SteamStub unpacking.
 
-## Required GOG adaptation
+Important: the upstream build guide documents one tested executable SHA-256:
 
-1. Keep the SteamStub unpacker conditional: invoke it only when the executable has a Steam `.bind` section. Never attempt to decrypt a DRM-free GOG executable.
-2. Run the existing function-discovery and lifting pipeline against the GOG `FalloutNV.exe` and the matching `d3dx9_38.dll`, `binkw32.dll`, `libvorbis.dll`, and `libvorbisfile.dll`.
-3. Record the generated-code provenance (executable SHA-1 and DLL hashes) so generated code cannot accidentally be paired with another installation.
-4. Add the exact GOG executable SHA-1 to the launcher's accepted list only after generation succeeds and the executable passes PE/code-section checks.
-5. Keep all proprietary game files, generated game code, and private game-data archives out of Git history and build artifacts intended for public distribution.
+`19406942e48724d797300c4ea6be9ac69a32f670b8c35db09279a2258422739f`
 
-## Validation gates
+It explicitly says other executable hashes are unverified. Do not add a GOG hash to an accepted list or claim compatibility until the exact GOG executable passes validation and native-code generation.
 
-- Confirm the GOG executable is a 32-bit PE and is DRM-free (no SteamStub `.bind` section).
-- Run the upstream generator's executable integrity checks.
-- Generate native code from the user's own GOG files.
-- Verify that the launcher's hash check accepts that exact executable.
-- Build the Android ARM64 APK and test startup with the matching game folder.
+## Adaptation steps
 
-## Important limitation
+1. Base the Android app, launcher, runtime, and build scripts on the MIT-licensed Impulse-FONV source.
+2. Keep the SteamStub unpacker out of the GOG path. Only Steam-protected inputs should go through a SteamStub removal step.
+3. Validate the user's own GOG `FalloutNV.exe` as a 32-bit PE32 executable with unencrypted executable sections.
+4. Run the upstream preparation pipeline against that exact executable. Keep generated native code and all game files private and out of Git history.
+5. Record the executable SHA-256 in the generated build metadata, then package the playable APK and private game-data ZIP from the same installation.
+6. Build and test the Android ARM64 APK. A successful setup-checker build is not evidence that the playable APK works.
 
-This repository currently contains only this adaptation plan. It does not yet contain the Android port's runtime, launcher, lifting tools, or Gradle project, so it cannot produce an APK by itself.
+## Current repository state
 
-The upstream repository's LICENSE.md distinguishes open-source components from proprietary components and reserves rights where source is not explicitly identified as open source. Before copying upstream implementation files into this repository, their applicable file-level licensing must be confirmed. No upstream implementation or game binary has been copied here.
+This private repository currently contains this adaptation document only. The Android runtime, launcher, Ghidra scripts, Gradle project, and build pipeline have not yet been imported. No APK has been built.
+
+The upstream build guide requires a Windows build environment and the user's own game executable and data. A GitHub Actions Windows runner can host build tools, but the game input must first be made available to that runner through a private, controlled upload. Do not put game files, saves, generated game code, or a playable APK in public artifacts.
