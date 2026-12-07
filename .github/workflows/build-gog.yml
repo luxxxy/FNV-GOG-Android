@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Private release tag containing fnv-gog-build-input.zip"
+        description: "Release tag containing the four uploaded GOG build files"
         required: true
         type: string
 
@@ -20,30 +20,45 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Download private GOG build inputs
+      - name: Download the four uploaded GOG build inputs
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "fnv-gog-build-input.zip" --dir input
-          if (-not (Test-Path "input/fnv-gog-build-input.zip")) {
-            throw "Release asset fnv-gog-build-input.zip was not found."
-          }
           New-Item -ItemType Directory -Force game | Out-Null
-          Expand-Archive -LiteralPath "input/fnv-gog-build-input.zip" -DestinationPath game -Force
-          $required = @("FalloutNV.exe", "binkw32.dll", "libvorbis.dll", "libvorbisfile.dll")
-          foreach ($name in $required) {
-            if (-not (Get-ChildItem game -Recurse -File | Where-Object Name -ieq $name)) {
-              throw "Missing required build input: $name"
-            }
+          gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "FalloutNV.exe" --dir game
+          gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "binkw32.dll" --dir game
+          gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "libvorbis.dll" --dir game
+          gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "libvorbisfile.dll" --dir game
+          foreach ($name in @("FalloutNV.exe", "binkw32.dll", "libvorbis.dll", "libvorbisfile.dll")) {
+            if (-not (Test-Path (Join-Path "game" $name))) { throw "Missing release asset: $name" }
           }
-          if (-not (Get-ChildItem game -Recurse -File | Where-Object Name -ieq "d3dx9_38.dll")) {
-            throw "Missing required build input: d3dx9_38.dll"
+
+      - name: Obtain d3dx9_38.dll from Microsoft's DirectX June 2010 redistributable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dxExe = Join-Path $env:RUNNER_TEMP "directx_Jun2010_redist.exe"
+          $dxDir = Join-Path $env:RUNNER_TEMP "directx_jun2010"
+          $extractDir = Join-Path $env:RUNNER_TEMP "directx_x86"
+          Invoke-WebRequest -Uri "https://download.microsoft.com/download/8/4/a/84a35bf1-dafe-4ae8-82af-ad2ae20b6b14/directx_Jun2010_redist.exe" -OutFile $dxExe
+          $actual = (Get-FileHash -LiteralPath $dxExe -Algorithm SHA1).Hash.ToLower()
+          if ($actual -ne "f8f1217f666bf2f6863631a7d5e5fb3a8d1542df") {
+            throw "Microsoft DirectX redistributable SHA-1 mismatch: $actual"
           }
-          $exe = Get-ChildItem game -Recurse -File | Where-Object Name -ieq "FalloutNV.exe" | Select-Object -First 1
-          $root = $exe.Directory.FullName
-          "GAME_FOLDER=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $sevenZip = Join-Path $env:ProgramFiles "7-Zip\7z.exe"
+          if (-not (Test-Path $sevenZip)) { throw "7-Zip was not found on the Windows runner." }
+          New-Item -ItemType Directory -Force $dxDir, $extractDir | Out-Null
+          & $sevenZip x $dxExe "-o$dxDir" -y | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract Microsoft's DirectX redistributable." }
+          $cab = Get-ChildItem -Path $dxDir -Filter "*x86.cab" -Recurse | Select-Object -First 1
+          if (-not $cab) { throw "The x86 DirectX CAB was not found." }
+          & expand.exe $cab.FullName "-F:d3dx9_38.dll" $extractDir | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract d3dx9_38.dll from the DirectX CAB." }
+          $dll = Get-ChildItem -Path $extractDir -Filter "d3dx9_38.dll" -Recurse | Select-Object -First 1
+          if (-not $dll) { throw "d3dx9_38.dll was not present in Microsoft's x86 DirectX package." }
+          Copy-Item $dll.FullName "game\d3dx9_38.dll" -Force
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -60,7 +75,7 @@ jobs:
 
       - name: Build GOG-compatible APK
         shell: cmd
-        run: build_gog_windows.bat "%GAME_FOLDER%"
+        run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
 
       - name: Publish APK as a private workflow artifact
         uses: actions/upload-artifact@v4
