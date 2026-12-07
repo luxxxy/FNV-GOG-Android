@@ -1,0 +1,71 @@
+name: Build GOG Fallout New Vegas Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Private release tag containing fnv-gog-build-input.zip"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout adaptation and upstream port
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Download private GOG build inputs
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "fnv-gog-build-input.zip" --dir input
+          if (-not (Test-Path "input/fnv-gog-build-input.zip")) {
+            throw "Release asset fnv-gog-build-input.zip was not found."
+          }
+          New-Item -ItemType Directory -Force game | Out-Null
+          Expand-Archive -LiteralPath "input/fnv-gog-build-input.zip" -DestinationPath game -Force
+          $required = @("FalloutNV.exe", "binkw32.dll", "libvorbis.dll", "libvorbisfile.dll")
+          foreach ($name in $required) {
+            if (-not (Get-ChildItem game -Recurse -File | Where-Object Name -ieq $name)) {
+              throw "Missing required build input: $name"
+            }
+          }
+          if (-not (Get-ChildItem game -Recurse -File | Where-Object Name -ieq "d3dx9_38.dll")) {
+            throw "Missing required build input: d3dx9_38.dll"
+          }
+          $exe = Get-ChildItem game -Recurse -File | Where-Object Name -ieq "FalloutNV.exe" | Select-Object -First 1
+          $root = $exe.Directory.FullName
+          "GAME_FOLDER=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build components
+        shell: pwsh
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" "ndk;29.0.14206865"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build GOG-compatible APK
+        shell: cmd
+        run: build_gog_windows.bat "%GAME_FOLDER%"
+
+      - name: Publish APK as a private workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fallout-GOG-Android-APK
+          path: port/Fallout-debug.apk
+          if-no-files-found: error
+          retention-days: 7
