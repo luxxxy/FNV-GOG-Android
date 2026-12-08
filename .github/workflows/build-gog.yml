@@ -192,6 +192,25 @@ jobs:
           $source = $source.Replace($old, $new)
           [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
 
+      - name: Report progress inside the original function-discovery scan
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $path = "port/tools/discover.py"
+          $source = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
+          $old = "        while True:`n            if a in seen_insn:"
+          $new = @(
+            '        scan_steps = 0',
+            '        while True:',
+            '            scan_steps += 1',
+            '            if scan_steps % 100000 == 0:',
+            '                print("DISCOVER progress: function 0x%08X, instructions %d, blocks %d" % (start, scan_steps, len(blocks)), flush=True)',
+            '            if a in seen_insn:'
+          ) -join "`n"
+          if (-not $source.Contains($old)) { throw "Could not locate explore_function instruction loop; refusing to patch." }
+          $source = $source.Replace($old, $new)
+          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
+
       - name: Build GOG-compatible APK
         timeout-minutes: 35
         shell: cmd
