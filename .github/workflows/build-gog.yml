@@ -209,6 +209,42 @@ jobs:
           ) -join "`n"
           if (-not $source.Contains($old)) { throw "Could not locate explore_function instruction loop; refusing to patch." }
           $source = $source.Replace($old, $new)
+          $rootOld = @(
+            '    funcs = {}',
+            '    work = deque(sorted(roots))',
+            '    data_roots = set(roots)',
+            '    while work:',
+            '        f = work.popleft()'
+          ) -join "`n"
+          $rootNew = @(
+            '    funcs = {}',
+            '    work = deque(sorted(roots))',
+            '    data_roots = set(roots)',
+            '    root_count = 0',
+            '    while work:',
+            '        root_count += 1',
+            '        if root_count % 1000 == 0:',
+            '            print("DISCOVER root queue: processed %d, functions %d, pending %d" % (root_count, len(funcs), len(work)), flush=True)',
+            '        f = work.popleft()'
+          ) -join "`n"
+          if (-not $source.Contains($rootOld)) { throw "Could not locate main root-processing loop; refusing to patch." }
+          $source = $source.Replace($rootOld, $rootNew)
+          $closureOld = @(
+            '    def explore_all(work):',
+            '        while work:',
+            '            f = work.popleft()'
+          ) -join "`n"
+          $closureNew = @(
+            '    def explore_all(work):',
+            '        closure_count = 0',
+            '        while work:',
+            '            closure_count += 1',
+            '            if closure_count % 1000 == 0:',
+            '                print("DISCOVER relocation closure: processed %d, functions %d, pending %d" % (closure_count, len(funcs), len(work)), flush=True)',
+            '            f = work.popleft()'
+          ) -join "`n"
+          if (-not $source.Contains($closureOld)) { throw "Could not locate relocation-closure loop; refusing to patch." }
+          $source = $source.Replace($closureOld, $closureNew)
           [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
 
       - name: Build GOG-compatible APK
