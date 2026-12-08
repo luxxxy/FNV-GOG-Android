@@ -121,6 +121,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          python -m pip install pefile
           python -c "import pefile; p=pefile.PE('game/FalloutNV.exe'); print('PE_BASE',hex(p.OPTIONAL_HEADER.ImageBase)); [print('SECTION',s.Name,hex(p.OPTIONAL_HEADER.ImageBase+s.VirtualAddress),hex(p.OPTIONAL_HEADER.ImageBase+s.VirtualAddress+s.Misc_VirtualSize),hex(s.SizeOfRawData),hex(s.Characteristics)) for s in p.sections]; a=0x00FDE590; r=a-p.OPTIONAL_HEADER.ImageBase; [print('TARGET',hex(a),'SECTION',s.Name,'OFFSET',hex(s.PointerToRawData+r-s.VirtualAddress),'BYTES',p.__data__[s.PointerToRawData+r-s.VirtualAddress:s.PointerToRawData+r-s.VirtualAddress+32].hex()) for s in p.sections if s.VirtualAddress<=r<s.VirtualAddress+max(s.Misc_VirtualSize,s.SizeOfRawData)]"
           if ($LASTEXITCODE -ne 0) { throw "PE diagnostic failed" }
           $path = "port/tools/discover.py"
