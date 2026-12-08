@@ -126,6 +126,11 @@ jobs:
           $ErrorActionPreference = "Stop"
           $path = "port/tools/discover.py"
           $source = [IO.File]::ReadAllText($path)
+          if (-not $source.Contains("import os`n")) {
+            $importNeedle = "import json`n"
+            if (-not $source.Contains($importNeedle)) { throw "Could not locate import section in discover.py" }
+            $source = $source.Replace($importNeedle, $importNeedle + "import os`n")
+          }
           $needle = '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}'
           if (-not $source.Contains($needle)) { throw "Could not locate function-discovery root list." }
           $lines = @(
