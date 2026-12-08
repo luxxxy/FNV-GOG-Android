@@ -247,6 +247,26 @@ jobs:
           $source = $source.Replace($closureOld, $closureNew)
           [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
 
+      - name: Add exact-case alias for the GOG executable's SteamApi callback import
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $path = "port/runtime/marvel_shims.c"
+          $source = [IO.File]::ReadAllText($path)
+          $shim = "SHIM(SteamAPI_RegisterCallback) { RETC(0); }"
+          $alias = $shim + [Environment]::NewLine + "SHIM(SteamApi_RegisterCallback) { RETC(0); }"
+          if (-not $source.Contains("SHIM(SteamApi_RegisterCallback)")) {
+            if (-not $source.Contains($shim)) { throw "Original Steam callback shim not found; refusing unsafe patch." }
+            $source = $source.Replace($shim, $alias)
+          }
+          $entry = 'S("steam_api.dll", SteamAPI_RegisterCallback)'
+          $entryAlias = $entry + ' S("steam_api.dll", SteamApi_RegisterCallback)'
+          if (-not $source.Contains('S("steam_api.dll", SteamApi_RegisterCallback)')) {
+            if (-not $source.Contains($entry)) { throw "Steam callback registration entry not found; refusing unsafe patch." }
+            $source = $source.Replace($entry, $entryAlias)
+          }
+          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
+
       - name: Build GOG-compatible APK
         timeout-minutes: 110
         shell: cmd
