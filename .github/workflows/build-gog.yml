@@ -2,12 +2,14 @@ name: Build GOG Fallout New Vegas Android APK
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag containing the four uploaded GOG build files (defaults to gog-build-1)"
+        description: Release tag containing the four uploaded GOG build files
         required: true
+        default: gog-build-1
         type: string
 
 permissions:
@@ -46,20 +48,18 @@ jobs:
           $extractDir = Join-Path $env:RUNNER_TEMP "directx_x86"
           Invoke-WebRequest -Uri "https://download.microsoft.com/download/8/4/a/84a35bf1-dafe-4ae8-82af-ad2ae20b6b14/directx_Jun2010_redist.exe" -OutFile $dxExe
           $actual = (Get-FileHash -LiteralPath $dxExe -Algorithm SHA1).Hash.ToLower()
-          if ($actual -ne "7e5d2e5e1a13fbc47f990cc55cbdb428cd12f759") {
-            throw "Microsoft DirectX redistributable SHA-1 mismatch: $actual"
-          }
+          if ($actual -ne "7e5d2e5e1a13fbc47f990cc55cbdb428cd12f759") { throw "Microsoft DirectX redistributable SHA-1 mismatch: $actual" }
           $sevenZip = Join-Path $env:ProgramFiles "7-Zip\7z.exe"
           if (-not (Test-Path $sevenZip)) { throw "7-Zip was not found on the Windows runner." }
           New-Item -ItemType Directory -Force $dxDir, $extractDir | Out-Null
           & $sevenZip x $dxExe "-o$dxDir" -y | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "Could not extract Microsoft's DirectX redistributable." }
           $cab = Get-ChildItem -Path $dxDir -Filter "JUN2008_d3dx9_38_x86.cab" -Recurse | Select-Object -First 1
-          if (-not $cab) { throw "JUN2008_d3dx9_38_x86.cab was not found in Microsoft DirectX package." }
+          if (-not $cab) { throw "JUN2008_d3dx9_38_x86.cab was not found." }
           & expand.exe $cab.FullName "-F:d3dx9_38.dll" $extractDir | Out-Host
-          if ($LASTEXITCODE -ne 0) { throw "Could not extract d3dx9_38.dll from JUN2008_d3dx9_38_x86.cab." }
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract d3dx9_38.dll." }
           $dll = Get-ChildItem -Path $extractDir -Filter "d3dx9_38.dll" -Recurse | Select-Object -First 1
-          if (-not $dll) { throw "d3dx9_38.dll was not present in Microsoft's x86 DirectX package." }
+          if (-not $dll) { throw "d3dx9_38.dll was not present in Microsoft's x86 package." }
           Copy-Item $dll.FullName "game\d3dx9_38.dll" -Force
 
       - name: Bundle DirectX runtime DLL and install it automatically
@@ -69,7 +69,6 @@ jobs:
           $assets = "port/android/app/src/main/assets"
           New-Item -ItemType Directory -Force $assets | Out-Null
           Copy-Item "game/d3dx9_38.dll" (Join-Path $assets "d3dx9_38.dll") -Force
-
           $java = "port/android/app/src/main/java/com/tj/oblivion/LauncherActivity.java"
           $source = [IO.File]::ReadAllText($java)
           $methodMarker = "    private void installBundledDirectXDll(String path) {"
@@ -99,9 +98,7 @@ jobs:
           $nl = [Environment]::NewLine
           $call = "        installBundledDirectXDll(path);" + $nl
           $pathLine = '        String path = prefs.getString("folder", null);' + $nl
-          if (-not $source.Contains($call) -and $source.Contains($pathLine)) {
-            $source = $source.Replace($pathLine, $pathLine + $call)
-          }
+          if (-not $source.Contains($call) -and $source.Contains($pathLine)) { $source = $source.Replace($pathLine, $pathLine + $call) }
           if (-not $source.Contains($call)) { throw "Could not add automatic DirectX DLL installation call" }
           [IO.File]::WriteAllText($java, $source, [Text.UTF8Encoding]::new($false))
 
@@ -127,97 +124,8 @@ jobs:
           $path = "port/tools/discover.py"
           $source = [IO.File]::ReadAllText($path)
           if (-not $source.Contains("import os")) {
+            if (-not $source.Contains("import json")) { throw "Could not locate imports in discover.py" }
             $source = $source.Replace("import json", "import json" + [Environment]::NewLine + "import os")
-          }
-          $needle = '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}'
-          if (-not $source.Contains($needle)) { throw "Could not locate function-discovery root list." }
-          $lines = @(
-            '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}',
-            '    # GOG runtime reported this executable function target missing at launch.',
-            '    if NEW_BASE is None:',
-            '        for item in os.environ.get("FNV_EXTRA_ROOTS", "").split(","):',
-            '            if item.strip():',
-            '                addr = int(item.strip(), 0)',
-            '                if not in_text(addr): raise SystemExit("forced GOG root is outside executable code: 0x%08X" % addr)',
-            '                roots.add(addr)',
-            '                print("forced executable root 0x%08X" % addr, flush=True)'
-          )
-          $replacement = $lines -join [Environment]::NewLine
-          $source = $source.Replace($needle, $replacement)
-          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
-
-      - name: Build GOG-compatible APK
-        shell: cmd
-        run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
-
-      - name: Publish APK as a private workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Fallout-GOG-Android-APK
-          path: port/Fallout-debug.apk
-          if-no-files-found: error
-          retention-days: 7
-) {
-            $source = [regex]::Replace($source, '(?m)^import json\r?
-          $needle = '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}'
-          if (-not $source.Contains($needle)) { throw "Could not locate function-discovery root list." }
-          $lines = @(
-            '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}',
-            '    # GOG runtime reported this executable function target missing at launch.',
-            '    if NEW_BASE is None:',
-            '        for item in os.environ.get("FNV_EXTRA_ROOTS", "").split(","):',
-            '            if item.strip():',
-            '                addr = int(item.strip(), 0)',
-            '                if not in_text(addr): raise SystemExit("forced GOG root is outside executable code: 0x%08X" % addr)',
-            '                roots.add(addr)',
-            '                print("forced executable root 0x%08X" % addr, flush=True)'
-          )
-          $replacement = $lines -join [Environment]::NewLine
-          $source = $source.Replace($needle, $replacement)
-          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
-
-      - name: Build GOG-compatible APK
-        shell: cmd
-        run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
-
-      - name: Publish APK as a private workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Fallout-GOG-Android-APK
-          path: port/Fallout-debug.apk
-          if-no-files-found: error
-          retention-days: 7
-, "import json`r`nimport os", 1)
-            if ($source -notmatch '(?m)^import os\r?
-          $needle = '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}'
-          if (-not $source.Contains($needle)) { throw "Could not locate function-discovery root list." }
-          $lines = @(
-            '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}',
-            '    # GOG runtime reported this executable function target missing at launch.',
-            '    if NEW_BASE is None:',
-            '        for item in os.environ.get("FNV_EXTRA_ROOTS", "").split(","):',
-            '            if item.strip():',
-            '                addr = int(item.strip(), 0)',
-            '                if not in_text(addr): raise SystemExit("forced GOG root is outside executable code: 0x%08X" % addr)',
-            '                roots.add(addr)',
-            '                print("forced executable root 0x%08X" % addr, flush=True)'
-          )
-          $replacement = $lines -join [Environment]::NewLine
-          $source = $source.Replace($needle, $replacement)
-          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
-
-      - name: Build GOG-compatible APK
-        shell: cmd
-        run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
-
-      - name: Publish APK as a private workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Fallout-GOG-Android-APK
-          path: port/Fallout-debug.apk
-          if-no-files-found: error
-          retention-days: 7
-) { throw "Could not insert os import in discover.py" }
           }
           $needle = '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}'
           if (-not $source.Contains($needle)) { throw "Could not locate function-discovery root list." }
