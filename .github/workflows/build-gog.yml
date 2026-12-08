@@ -168,7 +168,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $path = "port/tools/regen_gen_falloutnv.py"
-          $source = [IO.File]::ReadAllText($path)
+          $source = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
           $oldLines = @(
             'def run(*args, cwd=ROOT):',
             '    print(">", " ".join(args), flush=True)',
