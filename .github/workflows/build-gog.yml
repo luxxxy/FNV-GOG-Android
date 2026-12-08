@@ -121,22 +121,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $exeInfo = @'
-import pefile
-p=pefile.PE("game/FalloutNV.exe")
-print("PE image base:", hex(p.OPTIONAL_HEADER.ImageBase))
-for s in p.sections:
-    lo=p.OPTIONAL_HEADER.ImageBase+s.VirtualAddress
-    hi=lo+s.Misc_VirtualSize
-    print("SECTION",s.Name.decode(errors="replace").strip(chr(0)),"VA",hex(lo),"END",hex(hi),"RAW",hex(s.SizeOfRawData),"FLAGS",hex(s.Characteristics))
-a=0x00FDE590
-rva=a-p.OPTIONAL_HEADER.ImageBase
-for s in p.sections:
-    if s.VirtualAddress <= rva < s.VirtualAddress+max(s.Misc_VirtualSize,s.SizeOfRawData):
-        off=s.PointerToRawData+(rva-s.VirtualAddress)
-        print("TARGET",hex(a),"SECTION",s.Name,"RAW_OFFSET",hex(off),"BYTES",p.__data__[off:off+32].hex(" "))
-'@
-          python -c $exeInfo
+          python -c "import pefile; p=pefile.PE('game/FalloutNV.exe'); print('PE_BASE',hex(p.OPTIONAL_HEADER.ImageBase)); [print('SECTION',s.Name,hex(p.OPTIONAL_HEADER.ImageBase+s.VirtualAddress),hex(p.OPTIONAL_HEADER.ImageBase+s.VirtualAddress+s.Misc_VirtualSize),hex(s.SizeOfRawData),hex(s.Characteristics)) for s in p.sections]; a=0x00FDE590; r=a-p.OPTIONAL_HEADER.ImageBase; [print('TARGET',hex(a),'SECTION',s.Name,'OFFSET',hex(s.PointerToRawData+r-s.VirtualAddress),'BYTES',p.__data__[s.PointerToRawData+r-s.VirtualAddress:s.PointerToRawData+r-s.VirtualAddress+32].hex()) for s in p.sections if s.VirtualAddress<=r<s.VirtualAddress+max(s.Misc_VirtualSize,s.SizeOfRawData)]"
           if ($LASTEXITCODE -ne 0) { throw "PE diagnostic failed" }
           $path = "port/tools/discover.py"
           $source = [IO.File]::ReadAllText($path)
