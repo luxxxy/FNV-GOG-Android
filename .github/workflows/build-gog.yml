@@ -22,7 +22,7 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - name: Checkout adaptation and upstream port
         uses: actions/checkout@v4
@@ -193,6 +193,7 @@ jobs:
           [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
 
       - name: Build GOG-compatible APK
+        timeout-minutes: 35
         shell: cmd
         run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
 
