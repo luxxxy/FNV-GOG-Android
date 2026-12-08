@@ -126,10 +126,96 @@ jobs:
           $ErrorActionPreference = "Stop"
           $path = "port/tools/discover.py"
           $source = [IO.File]::ReadAllText($path)
-          if (-not $source.Contains("import os`n")) {
-            $importNeedle = "import json`n"
-            if (-not $source.Contains($importNeedle)) { throw "Could not locate import section in discover.py" }
-            $source = $source.Replace($importNeedle, $importNeedle + "import os`n")
+          if ($source -notmatch '(?m)^import os\r?
+          $needle = '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}'
+          if (-not $source.Contains($needle)) { throw "Could not locate function-discovery root list." }
+          $lines = @(
+            '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}',
+            '    # GOG runtime reported this executable function target missing at launch.',
+            '    if NEW_BASE is None:',
+            '        for item in os.environ.get("FNV_EXTRA_ROOTS", "").split(","):',
+            '            if item.strip():',
+            '                addr = int(item.strip(), 0)',
+            '                if not in_text(addr): raise SystemExit("forced GOG root is outside executable code: 0x%08X" % addr)',
+            '                roots.add(addr)',
+            '                print("forced executable root 0x%08X" % addr, flush=True)'
+          )
+          $replacement = $lines -join [Environment]::NewLine
+          $source = $source.Replace($needle, $replacement)
+          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
+
+      - name: Build GOG-compatible APK
+        shell: cmd
+        run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
+
+      - name: Publish APK as a private workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fallout-GOG-Android-APK
+          path: port/Fallout-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+) {
+            $source = [regex]::Replace($source, '(?m)^import json\r?
+          $needle = '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}'
+          if (-not $source.Contains($needle)) { throw "Could not locate function-discovery root list." }
+          $lines = @(
+            '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}',
+            '    # GOG runtime reported this executable function target missing at launch.',
+            '    if NEW_BASE is None:',
+            '        for item in os.environ.get("FNV_EXTRA_ROOTS", "").split(","):',
+            '            if item.strip():',
+            '                addr = int(item.strip(), 0)',
+            '                if not in_text(addr): raise SystemExit("forced GOG root is outside executable code: 0x%08X" % addr)',
+            '                roots.add(addr)',
+            '                print("forced executable root 0x%08X" % addr, flush=True)'
+          )
+          $replacement = $lines -join [Environment]::NewLine
+          $source = $source.Replace($needle, $replacement)
+          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
+
+      - name: Build GOG-compatible APK
+        shell: cmd
+        run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
+
+      - name: Publish APK as a private workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fallout-GOG-Android-APK
+          path: port/Fallout-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+, "import json`r`nimport os", 1)
+            if ($source -notmatch '(?m)^import os\r?
+          $needle = '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}'
+          if (-not $source.Contains($needle)) { throw "Could not locate function-discovery root list." }
+          $lines = @(
+            '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}',
+            '    # GOG runtime reported this executable function target missing at launch.',
+            '    if NEW_BASE is None:',
+            '        for item in os.environ.get("FNV_EXTRA_ROOTS", "").split(","):',
+            '            if item.strip():',
+            '                addr = int(item.strip(), 0)',
+            '                if not in_text(addr): raise SystemExit("forced GOG root is outside executable code: 0x%08X" % addr)',
+            '                roots.add(addr)',
+            '                print("forced executable root 0x%08X" % addr, flush=True)'
+          )
+          $replacement = $lines -join [Environment]::NewLine
+          $source = $source.Replace($needle, $replacement)
+          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
+
+      - name: Build GOG-compatible APK
+        shell: cmd
+        run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
+
+      - name: Publish APK as a private workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fallout-GOG-Android-APK
+          path: port/Fallout-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+) { throw "Could not insert os import in discover.py" }
           }
           $needle = '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}'
           if (-not $source.Contains($needle)) { throw "Could not locate function-discovery root list." }
