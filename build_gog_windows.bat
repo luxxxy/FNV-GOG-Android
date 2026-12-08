@@ -29,7 +29,7 @@ echo.
 echo Clearing stale generated code so it is rebuilt from the GOG executable...
 if exist "%PORT_DIR%\gen" rmdir /s /q "%PORT_DIR%\gen"
 if exist "%PORT_DIR%\analysis" rmdir /s /q "%PORT_DIR%\analysis"
-set "FNV_EXTRA_ROOTS=0x013DE590"
-echo Adding the image-base-adjusted GOG function target 0x013DE590 to function discovery.
+set "FNV_EXTRA_ROOTS=0x00FDE590"
+echo Adding runtime-reported GOG function RVA 0x00FDE590 to function discovery.
 call "%PORT_DIR%\build_windows_falloutnv.bat" "%GAME_DIR%"
 exit /b %errorlevel%
