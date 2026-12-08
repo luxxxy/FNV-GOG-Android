@@ -265,6 +265,10 @@ jobs:
             if (-not $source.Contains($entry)) { throw "Steam callback registration entry not found; refusing unsafe patch." }
             $source = $source.Replace($entry, $entryAlias)
           }
+          $galaxyEntries = ' S("GalaxyWrp.dll", SteamAPI_RegisterCallback) S("GalaxyWrp.dll", SteamApi_RegisterCallback)'
+          if (-not $source.Contains('S("GalaxyWrp.dll", SteamAPI_RegisterCallback)')) {
+            $source = $source.Replace($entryAlias, $entryAlias + $galaxyEntries)
+          }
           [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
 
       - name: Build GOG-compatible APK
