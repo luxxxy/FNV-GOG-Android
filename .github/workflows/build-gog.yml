@@ -131,14 +131,18 @@ jobs:
           if (-not $source.Contains($needle)) { throw "Could not locate function-discovery root list." }
           $lines = @(
             '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}',
-            '    # GOG runtime reported this executable function target missing at launch.',
+            '    # Runtime addresses reported by the port are RVAs; translate with the actual PE image base.',
             '    if NEW_BASE is None:',
             '        for item in os.environ.get("FNV_EXTRA_ROOTS", "").split(","):',
             '            if item.strip():',
-            '                addr = int(item.strip(), 0)',
-            '                if not in_text(addr): raise SystemExit("forced GOG root is outside executable code: 0x%08X" % addr)',
+            '                reported = int(item.strip(), 0)',
+            '                candidates = (reported, BASE + reported)',
+            '                addr = next((candidate for candidate in candidates if in_text(candidate)), None)',
+            '                if addr is None:',
+            '                    ranges = ", ".join("0x%08X-0x%08X" % pair for pair in CODE)',
+            '                    raise SystemExit("GOG root 0x%08X not in executable code; image base 0x%08X; code ranges: %s" % (reported, BASE, ranges))',
             '                roots.add(addr)',
-            '                print("forced executable root 0x%08X" % addr, flush=True)'
+            '                print("forced executable root 0x%08X (reported 0x%08X, image base 0x%08X)" % (addr, reported, BASE), flush=True)'
           )
           $replacement = $lines -join [Environment]::NewLine
           $source = $source.Replace($needle, $replacement)
