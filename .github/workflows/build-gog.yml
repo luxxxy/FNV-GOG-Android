@@ -169,23 +169,25 @@ jobs:
           $ErrorActionPreference = "Stop"
           $path = "port/tools/regen_gen_falloutnv.py"
           $source = [IO.File]::ReadAllText($path)
-          $old = @'
-def run(*args, cwd=ROOT):
-    print(">", " ".join(args), flush=True)
-    subprocess.check_call([sys.executable, *args], cwd=cwd, env=dict(os.environ, LIFT_GAME="falloutnv"))
-'@
-          $new = @'
-def run(*args, cwd=ROOT):
-    label = " ".join(args)
-    print("BEGIN native-code pass: " + label, flush=True)
-    try:
-        subprocess.run([sys.executable, *args], cwd=cwd,
-                       env=dict(os.environ, LIFT_GAME="falloutnv"),
-                       check=True, timeout=1500)
-    except subprocess.TimeoutExpired:
-        sys.exit("TIMEOUT: native-code pass exceeded 25 minutes: " + label)
-    print("DONE native-code pass: " + label, flush=True)
-'@
+          $oldLines = @(
+            'def run(*args, cwd=ROOT):',
+            '    print(">", " ".join(args), flush=True)',
+            '    subprocess.check_call([sys.executable, *args], cwd=cwd, env=dict(os.environ, LIFT_GAME="falloutnv"))'
+          )
+          $newLines = @(
+            'def run(*args, cwd=ROOT):',
+            '    label = " ".join(args)',
+            '    print("BEGIN native-code pass: " + label, flush=True)',
+            '    try:',
+            '        subprocess.run([sys.executable, *args], cwd=cwd,',
+            '                       env=dict(os.environ, LIFT_GAME="falloutnv"),',
+            '                       check=True, timeout=1500)',
+            '    except subprocess.TimeoutExpired:',
+            '        sys.exit("TIMEOUT: native-code pass exceeded 25 minutes: " + label)',
+            '    print("DONE native-code pass: " + label, flush=True)'
+          )
+          $old = $oldLines -join "`n"
+          $new = $newLines -join "`n"
           if (-not $source.Contains($old)) { throw "Could not locate original generator run() function; refusing to patch." }
           $source = $source.Replace($old, $new)
           [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
