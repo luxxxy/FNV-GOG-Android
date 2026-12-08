@@ -130,6 +130,13 @@ jobs:
             if (-not $source.Contains("import json")) { throw "Could not locate imports in discover.py" }
             $source = $source.Replace("import json", "import json" + [Environment]::NewLine + "import os")
           }
+          $codeNeedle = 'CODE = [(BASE + s.VirtualAddress, BASE + s.VirtualAddress + s.Misc_VirtualSize)'
+          if (-not $source.Contains($codeNeedle)) { throw "Could not locate executable-section range definition." }
+          $codeReplacement = @(
+            'CODE = [(BASE + s.VirtualAddress, BASE + s.VirtualAddress +',
+            '         (max(s.Misc_VirtualSize, s.SizeOfRawData) if NEW_BASE is None else s.Misc_VirtualSize))'
+          ) -join [Environment]::NewLine
+          $source = $source.Replace($codeNeedle, $codeReplacement)
           $needle = '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}'
           if (-not $source.Contains($needle)) { throw "Could not locate function-discovery root list." }
           $lines = @(
