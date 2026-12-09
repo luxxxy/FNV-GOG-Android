@@ -351,3 +351,57 @@ jobs:
           path: port/Fallout-debug.apk
           if-no-files-found: error
           retention-days: 7
+
+      - name: Preserve unstripped native libraries for crash symbolication
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $appRoot = Join-Path $env:GITHUB_WORKSPACE "port/android/app"
+          $ndkBin = Join-Path $env:ANDROID_HOME "ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin"
+          $readelf = Join-Path $ndkBin "llvm-readelf.exe"
+          $nm = Join-Path $ndkBin "llvm-nm.exe"
+          if (-not (Test-Path $readelf) -or -not (Test-Path $nm)) {
+            throw "NDK LLVM symbol tools were not found: $ndkBin"
+          }
+          $symbolRoot = Join-Path $env:GITHUB_WORKSPACE "native-symbols"
+          $candidateRoot = Join-Path $symbolRoot "libmain-candidates"
+          New-Item -ItemType Directory -Force $candidateRoot | Out-Null
+          $candidates = Get-ChildItem -Path $appRoot -Filter "libmain.so" -File -Recurse |
+            Where-Object {
+              $_.FullName -match '[\\/]\.cxx[\\/]|[\\/]intermediates[\\/]cmake[\\/]' -and
+              $_.FullName -notmatch 'merged_native_libs|stripped_native_libs'
+            }
+          $saved = 0
+          $manifest = [System.Collections.Generic.List[string]]::new()
+          foreach ($candidate in $candidates) {
+            $sections = (& $readelf --sections $candidate.FullName 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0 -or $sections -notmatch '\.symtab') {
+              Write-Host "Skipping stripped/no-symbol candidate: $($candidate.FullName)"
+              continue
+            }
+            $symbols = (& $nm --defined-only $candidate.FullName 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0) { throw "llvm-nm failed for $($candidate.FullName)" }
+            $relative = [IO.Path]::GetRelativePath($appRoot, $candidate.FullName)
+            $safeName = $relative -replace '[^A-Za-z0-9._-]', '_'
+            $destination = Join-Path $candidateRoot $safeName
+            Copy-Item $candidate.FullName $destination -Force
+            $hash = (Get-FileHash -LiteralPath $candidate.FullName -Algorithm SHA256).Hash.ToLower()
+            $hasCrashSymbol = $symbols -match '\bf_7B5390\b'
+            $manifest.Add("$relative | SHA256=$hash | contains_f_7B5390=$hasCrashSymbol")
+            Write-Host "Preserved unstripped native library: $relative"
+            Write-Host "Contains crash-frame symbol f_7B5390: $hasCrashSymbol"
+            $saved++
+          }
+          if ($saved -eq 0) {
+            throw "No unstripped libmain.so with a .symtab section was found. APK artifact was already published."
+          }
+          $manifest | Set-Content -Path (Join-Path $symbolRoot "MANIFEST.txt") -Encoding utf8
+          Write-Host "Preserved $saved unstripped libmain.so candidate(s)."
+
+      - name: Publish native symbols as a separate private artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fallout-GOG-Android-Native-Symbols
+          path: native-symbols/
+          if-no-files-found: error
+          retention-days: 30
