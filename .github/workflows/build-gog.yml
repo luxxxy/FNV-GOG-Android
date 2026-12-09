@@ -279,18 +279,54 @@ jobs:
             ' S("GalaxyWrp.dll", SteamRemoteStorage)'
             ' S("GalaxyWrp.dll", SteamFriends)'
             ' S("GalaxyWrp.dll", SteamAPI_IsSteamRunning)'
-            ' S("GalaxyWrp.dll", SteamApi_RestartAppIfNecessary)'
-            ' S("GalaxyWrp.dll", SteamApi_Init)'
-            ' S("GalaxyWrp.dll", SteamApi_Shutdown)'
-            ' S("GalaxyWrp.dll", SteamApi_RunCallbacks)'
-            ' S("GalaxyWrp.dll", SteamApi_RegisterCallback)'
-            ' S("GalaxyWrp.dll", SteamApi_UnregisterCallback)'
-            ' S("GalaxyWrp.dll", SteamApi_IsSteamRunning)'
+            ' {"GalaxyWrp.dll", "SteamApi_RestartAppIfNecessary", shim_SteamAPI_RestartAppIfNecessary}'
+            ' {"GalaxyWrp.dll", "SteamApi_Init", shim_SteamAPI_Init}'
+            ' {"GalaxyWrp.dll", "SteamApi_Shutdown", shim_SteamAPI_Shutdown}'
+            ' {"GalaxyWrp.dll", "SteamApi_RunCallbacks", shim_SteamAPI_RunCallbacks}'
+            ' {"GalaxyWrp.dll", "SteamApi_RegisterCallback", shim_SteamAPI_RegisterCallback}'
+            ' {"GalaxyWrp.dll", "SteamApi_UnregisterCallback", shim_SteamAPI_UnregisterCallback}'
+            ' {"GalaxyWrp.dll", "SteamApi_IsSteamRunning", shim_SteamAPI_IsSteamRunning}'
           ) -join ""
           if (-not $source.Contains('S("GalaxyWrp.dll", SteamAPI_Init)')) {
             $source = $source.Replace($entryAlias, $entryAlias + $galaxyEntries)
           }
           [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
+
+      - name: Verify every static GalaxyWrp import has a native shim
+        shell: pwsh
+        run: |
+          @'
+          import pefile, re, sys
+          pe = pefile.PE("game/FalloutNV.exe")
+          source = open("port/runtime/marvel_shims.c", encoding="utf-8").read()
+          imports = []
+          for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
+              dll = (entry.dll or b"").decode("ascii", "replace").lower()
+              if dll != "galaxywrp.dll":
+                  continue
+              for imp in entry.imports:
+                  if imp.name is None:
+                      imports.append((None, imp.ordinal))
+                  else:
+                      imports.append((imp.name.decode("ascii", "replace"), None))
+          if not imports:
+              raise SystemExit("GOG executable has no static GalaxyWrp.dll imports; expected at least SteamAPI_Init")
+          missing = []
+          for name, ordinal in imports:
+              if name is None:
+                  missing.append("ordinal #" + str(ordinal))
+                  continue
+              macro = r'S\\("GalaxyWrp\\.dll",\\s*' + re.escape(name) + r'\\s*\\)'
+              direct = r'\\{"GalaxyWrp\\.dll",\\s*"' + re.escape(name) + r'"\\s*,'
+              if not re.search(macro, source) and not re.search(direct, source):
+                  missing.append(name)
+              else:
+                  print("GalaxyWrp import shim verified:", name)
+          if missing:
+              raise SystemExit("Unshimmed GalaxyWrp imports: " + ", ".join(missing))
+          print("Verified", len(imports), "static GalaxyWrp imports")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "GalaxyWrp import coverage validation failed" }
 
       - name: Build GOG-compatible APK
         timeout-minutes: 110
