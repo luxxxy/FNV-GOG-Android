@@ -50,7 +50,7 @@ diagnostic = r"""
                     M32(esp + 4), M32(esp + 8), M32(esp + 12),
                     M32(esp + 16), M32(esp + 20), M32(esp + 24));
             fflush(stderr);
-            rt_fatal("no recompiled code at %08x (return address %08x); GOG_VCALL obj=%08x ecx=%08x vt=%08x object=%08x,%08x,%08x,%08x vtable=%08x,%08x,%08x,%08x",
+            rt_fatal("no recompiled code at %08x (return address %08x); GOG_VCALL EAX_target=%08x ECX_object=%08x EDX_vtable=%08x object_words=%08x,%08x,%08x,%08x vtable_slots=%08x,%08x,%08x,%08x",
                      t, ret, target, obj, vt, o0, o1, o2, o3, v0, v1, v2, v3);
         }
 """
