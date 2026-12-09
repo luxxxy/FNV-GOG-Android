@@ -265,6 +265,20 @@ jobs:
             if (-not $source.Contains($entry)) { throw "Steam callback registration entry not found; refusing unsafe patch." }
             $source = $source.Replace($entry, $entryAlias)
           }
+          $aliasShim = @'
+SHIM(SteamApi_RestartAppIfNecessary) { RETC(0); }
+SHIM(SteamApi_Init) { LOG("SteamApi_Init: offline stub"); RETC(1); }
+SHIM(SteamApi_Shutdown) { RETC(0); }
+SHIM(SteamApi_RunCallbacks) { RETC(0); }
+SHIM(SteamApi_RegisterCallback) { RETC(0); }
+SHIM(SteamApi_UnregisterCallback) { RETC(0); }
+SHIM(SteamApi_IsSteamRunning) { RETC(1); }
+'@
+          if (-not $source.Contains("SHIM(SteamApi_Init)")) {
+            $needle = 'SHIM(SteamAPI_IsSteamRunning) { RETC(1); }'
+            if (-not $source.Contains($needle)) { throw "Original SteamAPI_IsSteamRunning shim not found." }
+            $source = $source.Replace($needle, $needle + [Environment]::NewLine + $aliasShim)
+          }
           $galaxyEntries = @(
             ' S("GalaxyWrp.dll", SteamAPI_RestartAppIfNecessary)'
             ' S("GalaxyWrp.dll", SteamAPI_Init)'
@@ -279,13 +293,13 @@ jobs:
             ' S("GalaxyWrp.dll", SteamRemoteStorage)'
             ' S("GalaxyWrp.dll", SteamFriends)'
             ' S("GalaxyWrp.dll", SteamAPI_IsSteamRunning)'
-            ' {"GalaxyWrp.dll", "SteamApi_RestartAppIfNecessary", shim_SteamAPI_RestartAppIfNecessary}'
-            ' {"GalaxyWrp.dll", "SteamApi_Init", shim_SteamAPI_Init}'
-            ' {"GalaxyWrp.dll", "SteamApi_Shutdown", shim_SteamAPI_Shutdown}'
-            ' {"GalaxyWrp.dll", "SteamApi_RunCallbacks", shim_SteamAPI_RunCallbacks}'
-            ' {"GalaxyWrp.dll", "SteamApi_RegisterCallback", shim_SteamAPI_RegisterCallback}'
-            ' {"GalaxyWrp.dll", "SteamApi_UnregisterCallback", shim_SteamAPI_UnregisterCallback}'
-            ' {"GalaxyWrp.dll", "SteamApi_IsSteamRunning", shim_SteamAPI_IsSteamRunning}'
+            ' S("GalaxyWrp.dll", SteamApi_RestartAppIfNecessary)'
+            ' S("GalaxyWrp.dll", SteamApi_Init)'
+            ' S("GalaxyWrp.dll", SteamApi_Shutdown)'
+            ' S("GalaxyWrp.dll", SteamApi_RunCallbacks)'
+            ' S("GalaxyWrp.dll", SteamApi_RegisterCallback)'
+            ' S("GalaxyWrp.dll", SteamApi_UnregisterCallback)'
+            ' S("GalaxyWrp.dll", SteamApi_IsSteamRunning)'
           ) -join ""
           if (-not $source.Contains('S("GalaxyWrp.dll", SteamAPI_Init)')) {
             $source = $source.Replace($entryAlias, $entryAlias + $galaxyEntries)
