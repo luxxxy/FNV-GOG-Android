@@ -339,6 +339,49 @@ jobs:
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw "GalaxyWrp import coverage validation failed" }
 
+      - name: Add targeted diagnostics for the repeatable GOG vtable call
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          @'
+          from pathlib import Path
+          p = Path("port/runtime/dispatch.c")
+          s = p.read_text(encoding="utf-8")
+          needle = """        uint32_t ret = M32(c->r[4]), esp = c->r[4];
+"""
+          addition = needle + """        if (ret == 0x0055270Du) {
+            /* GOG call site: mov edx,[eax]; mov eax,[edx+0x0C]; call eax.
+             * EAX is the object pointer at the failing call. */
+            uint32_t obj = c->r[0], vt = 0;
+            fprintf(stderr, "GOG_VCALL site=0055270B target=%08x object(EAX)=%08x ECX=%08x EDX=%08x\\n",
+                    t, obj, c->r[1], c->r[2]);
+            if ((obj >= 0x00400000u && obj < 0x0147B000u) ||
+                (obj >= 0x20000000u && obj < 0x60000000u)) {
+                vt = M32(obj);
+                fprintf(stderr, "GOG_VCALL object_words=%08x %08x %08x %08x vtable=%08x\\n",
+                        vt, M32(obj + 4), M32(obj + 8), M32(obj + 12), vt);
+                if (vt >= 0x00400000u && vt < 0x0147B000u) {
+                    fprintf(stderr, "GOG_VCALL vtable[0..7]=%08x %08x %08x %08x %08x %08x %08x %08x\\n",
+                            M32(vt), M32(vt + 4), M32(vt + 8), M32(vt + 12),
+                            M32(vt + 16), M32(vt + 20), M32(vt + 24), M32(vt + 28));
+                } else {
+                    fprintf(stderr, "GOG_VCALL vtable pointer outside executable image: %08x\\n", vt);
+                }
+            } else {
+                fprintf(stderr, "GOG_VCALL object pointer outside known image/heap ranges: %08x\\n", obj);
+            }
+            fflush(stderr);
+        }
+"""
+          if "GOG_VCALL site=0055270B" not in s:
+              if needle not in s:
+                  raise SystemExit("Could not find rt_call missing-target diagnostic insertion point")
+              s = s.replace(needle, addition, 1)
+              p.write_text(s, encoding="utf-8")
+          print("Installed targeted GOG vtable-call diagnostics in runtime/dispatch.c")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "Could not patch targeted GOG call diagnostics" }
+
       - name: Build GOG-compatible APK
         timeout-minutes: 110
         shell: cmd
