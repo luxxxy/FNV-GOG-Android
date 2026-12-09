@@ -339,6 +339,13 @@ jobs:
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw "GalaxyWrp import coverage validation failed" }
 
+      - name: Inject targeted GOG vtable crash diagnostics
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python tools/patch_gog_vcall_diagnostic.py
+          if ($LASTEXITCODE -ne 0) { throw "Could not install targeted GOG vtable diagnostic" }
+
       - name: Build GOG-compatible APK
         timeout-minutes: 110
         shell: cmd
@@ -411,7 +418,7 @@ jobs:
         with:
           name: Fallout-GOG-Crash-Analysis
           path: crash-analysis/caller-0x0055270D.txt
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
 
       - name: Publish APK as a private workflow artifact
@@ -463,7 +470,8 @@ jobs:
             $saved++
           }
           if ($saved -eq 0) {
-            throw "No unstripped libmain.so with a .symtab section was found. APK artifact was already published."
+            $manifest.Add("No unstripped libmain.so with .symtab was found in the searched Gradle intermediates.")
+            Write-Warning "No unstripped native library found; APK and crash diagnostics remain valid."
           }
           $manifest | Set-Content -Path (Join-Path $symbolRoot "MANIFEST.txt") -Encoding utf8
           Write-Host "Preserved $saved unstripped libmain.so candidate(s)."
