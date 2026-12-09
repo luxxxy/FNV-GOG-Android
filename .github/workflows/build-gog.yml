@@ -293,7 +293,7 @@ jobs:
             ' S("GalaxyWrp.dll", SteamApi_UnregisterCallback)',
             ' S("GalaxyWrp.dll", SteamApi_IsSteamRunning)'
           )
-          $marker = '    S("steam_api.dll", SteamAPI_IsSteamRunning)'
+          $marker = '    S("steam_api.dll", SteamAPI_RestartAppIfNecessary)'
           if (-not $source.Contains($marker)) { throw "Original Steam API registration marker not found." }
           foreach ($entry in $entries) {
             if (-not $source.Contains($entry)) {
