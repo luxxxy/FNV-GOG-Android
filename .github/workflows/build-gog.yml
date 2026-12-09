@@ -316,10 +316,13 @@ jobs:
               if name is None:
                   missing.append("ordinal #" + str(ordinal))
                   continue
-              macro = r'S\\("GalaxyWrp\\.dll",\\s*' + re.escape(name) + r'\\s*\\)'
-              direct = r'\\{"GalaxyWrp\\.dll",\\s*"' + re.escape(name) + r'"\\s*,'
-              if not re.search(macro, source) and not re.search(direct, source):
+              macro = 'S("GalaxyWrp.dll", ' + name + ')'
+              direct = '{"GalaxyWrp.dll", "' + name + '",'
+              if macro not in source and direct not in source:
                   missing.append(name)
+              else:
+                  print("GalaxyWrp import shim verified:", name)
+
               else:
                   print("GalaxyWrp import shim verified:", name)
           if missing:
