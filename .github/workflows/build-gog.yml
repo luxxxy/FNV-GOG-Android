@@ -307,6 +307,7 @@ jobs:
         run: |
           @'
           import pefile, re, sys
+          from pathlib import Path
           pe = pefile.PE("game/FalloutNV.exe")
           source = open("port/runtime/marvel_shims.c", encoding="utf-8").read()
           imports = []
