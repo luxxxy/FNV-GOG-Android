@@ -18,19 +18,20 @@ if source.count(needle) != 1:
 diagnostic = r"""
         /* GOG_VCALL_DIAGNOSTIC_0055270D */
         if (ret == 0x0055270Du) {
-            uint32_t obj = c->r[0]; /* EAX at 0055270B: object pointer */
+            uint32_t target = c->r[0]; /* EAX at 0055270B: rejected function pointer */
+            uint32_t obj = c->r[1]; /* ECX at 0055270B: this/object pointer */
             uint32_t vt = c->r[2];  /* EDX at 0055270B: vtable pointer */
             uint32_t o0 = 0, o1 = 0, o2 = 0, o3 = 0;
             uint32_t v0 = 0, v1 = 0, v2 = 0, v3 = 0;
-            fprintf(stderr, "GOG_VCALL site=0055270B target=%08x ret=%08x EAX(obj)=%08x ECX=%08x EDX(vtbl)=%08x EBP=%08x ESP=%08x\n",
-                    t, ret, obj, c->r[1], vt, c->r[5], esp);
+            fprintf(stderr, "GOG_VCALL site=0055270B target=%08x ret=%08x EAX(target)=%08x ECX(obj)=%08x EDX(vtbl)=%08x EBP=%08x ESP=%08x\n",
+                    t, ret, target, obj, vt, c->r[5], esp);
             if ((obj >= GUEST_IMAGE_BASE && obj <= GUEST_IMAGE_BASE + g_image_size - 16u) ||
                 (obj >= GUEST_HEAP_BASE && obj <= GUEST_HEAP_END - 16u) ||
                 (obj >= GUEST_VA_BASE && obj <= GUEST_VA_END - 16u)) {
                 fprintf(stderr, "GOG_VCALL object[%08x]: %08x %08x %08x %08x\n",
                         obj, M32(obj), M32(obj + 4), M32(obj + 8), M32(obj + 12));
                 if (M32(obj) != vt)
-                    fprintf(stderr, "GOG_VCALL WARNING: EAX[0]=%08x differs from EDX=%08x\n", M32(obj), vt);
+                    fprintf(stderr, "GOG_VCALL WARNING: ECX[0]=%08x differs from EDX=%08x\n", M32(obj), vt);
             } else {
                 fprintf(stderr, "GOG_VCALL object pointer outside mapped guest ranges\n");
             }
@@ -50,7 +51,7 @@ diagnostic = r"""
                     M32(esp + 16), M32(esp + 20), M32(esp + 24));
             fflush(stderr);
             rt_fatal("no recompiled code at %08x (return address %08x); GOG_VCALL obj=%08x ecx=%08x vt=%08x object=%08x,%08x,%08x,%08x vtable=%08x,%08x,%08x,%08x",
-                     t, ret, obj, c->r[1], vt, o0, o1, o2, o3, v0, v1, v2, v3);
+                     t, ret, target, obj, vt, o0, o1, o2, o3, v0, v1, v2, v3);
         }
 """
 source = source.replace(needle, needle + "\n" + diagnostic, 1)
