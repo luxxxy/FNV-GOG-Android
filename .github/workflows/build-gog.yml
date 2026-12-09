@@ -344,6 +344,76 @@ jobs:
         shell: cmd
         run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
 
+      - name: Analyze the repeatable GOG indirect-call failure site
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          @'
+          import json, pathlib, pefile
+          from capstone import Cs, CS_ARCH_X86, CS_MODE_32
+          exe = pathlib.Path("game/FalloutNV.exe")
+          functions = pathlib.Path("port/analysis/functions.json")
+          if not exe.is_file() or not functions.is_file():
+              raise SystemExit("GOG executable or generated function map is missing")
+          pe = pefile.PE(str(exe), fast_load=False)
+          base = pe.OPTIONAL_HEADER.ImageBase
+          caller_ret = 0x0055270D
+          bad_target = 0x024A6BE8
+          report = []
+          report.append("GOG indirect-call crash analysis")
+          report.append("Executable SHA256: " + __import__("hashlib").sha256(exe.read_bytes()).hexdigest())
+          report.append("Image base: 0x%08X" % base)
+          report.append("Reported return address: 0x%08X (RVA 0x%08X)" % (caller_ret, caller_ret-base))
+          report.append("Rejected call target: 0x%08X (RVA relative to image: 0x%08X)" % (bad_target, bad_target-base))
+          report.append("PE sections:")
+          for sec in pe.sections:
+              lo = base + sec.VirtualAddress
+              hi = lo + max(sec.Misc_VirtualSize, sec.SizeOfRawData)
+              report.append("  %-8s 0x%08X-0x%08X flags=0x%08X" % (sec.Name.rstrip(b"\\0").decode(errors="replace"),lo,hi,sec.Characteristics))
+          data = json.loads(functions.read_text(encoding="utf-8"))
+          md = Cs(CS_ARCH_X86, CS_MODE_32)
+          matches = []
+          for fstart, blocks in data["functions"].items():
+              for lo, hi in blocks:
+                  if lo <= caller_ret <= hi:
+                      matches.append((int(fstart,16),lo,hi))
+          report.append("Containing discovered blocks: %d" % len(matches))
+          for fn, lo, hi in matches:
+              report.append("Function 0x%08X, block 0x%08X-0x%08X" % (fn,lo,hi))
+              blob = pe.get_data(lo-base, hi-lo)
+              insns = list(md.disasm(blob, lo))
+              idx = next((i for i,x in enumerate(insns) if x.address+x.size == caller_ret), None)
+              if idx is None:
+                  idx = next((i for i,x in enumerate(insns) if x.address <= caller_ret < x.address+x.size), None)
+              if idx is None:
+                  report.append("  No decoded instruction ends at/contains the reported return address.")
+                  for x in list(md.disasm(pe.get_data(caller_ret-base-32,64),caller_ret-32)):
+                      report.append("  %08X: %-8s %s" % (x.address,x.mnemonic,x.op_str))
+              else:
+                  report.append("  Instructions around the caller return address:")
+                  for x in insns[max(0,idx-12):min(len(insns),idx+5)]:
+                      marker = "  <== return" if x.address+x.size == caller_ret else ""
+                      report.append("  %08X: %-8s %s%s" % (x.address,x.mnemonic,x.op_str,marker))
+          if not matches:
+              report.append("WARNING: return address is not covered by the generated function map.")
+              for x in md.disasm(pe.get_data(caller_ret-base-32,64),caller_ret-32):
+                  report.append("  %08X: %-8s %s" % (x.address,x.mnemonic,x.op_str))
+          report.append("Rejected target belongs to a PE section: " + str(any(base+s.VirtualAddress <= bad_target < base+s.VirtualAddress+max(s.Misc_VirtualSize,s.SizeOfRawData) for s in pe.sections)))
+          out=pathlib.Path("crash-analysis")
+          out.mkdir(exist_ok=True)
+          (out/"caller-0x0055270D.txt").write_text("\\n".join(report)+"\\n",encoding="utf-8")
+          print("\\n".join(report),flush=True)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "GOG crash-site analysis failed" }
+
+      - name: Publish GOG crash-site analysis
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fallout-GOG-Crash-Analysis
+          path: crash-analysis/caller-0x0055270D.txt
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Publish APK as a private workflow artifact
         uses: actions/upload-artifact@v4
         with:
