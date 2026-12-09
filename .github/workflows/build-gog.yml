@@ -323,8 +323,6 @@ jobs:
               else:
                   print("GalaxyWrp import shim verified:", name)
 
-              else:
-                  print("GalaxyWrp import shim verified:", name)
           if missing:
               raise SystemExit("Unshimmed GalaxyWrp imports: " + ", ".join(missing))
           print("Verified", len(imports), "static GalaxyWrp imports")
