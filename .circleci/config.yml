@@ -4,6 +4,7 @@ jobs:
   build-gog-apk:
     machine:
       image: "windows-server-2022-gui:current"
+      shell: "powershell.exe -ExecutionPolicy Bypass"
     resource_class: windows.medium
     working_directory: C:\\Users\\circleci\\project
     environment:
