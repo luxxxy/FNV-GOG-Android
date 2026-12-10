@@ -76,6 +76,27 @@ for entry in entries:
         src = src.replace(registration, registration + "\n" + entry, 1)
 shim_path.write_text(src, encoding="utf-8")
 
+# Fail early if any static import from the GOG executable lacks a registered shim.
+import pefile
+pe = pefile.PE(str(ROOT / "game/FalloutNV.exe"))
+shim_source = shim_path.read_text(encoding="utf-8")
+gog_imports = []
+for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
+    if (entry.dll or b"").decode("ascii", "replace").lower() != "galaxywrp.dll":
+        continue
+    for imp in entry.imports:
+        if imp.name is None:
+            gog_imports.append("ordinal #" + str(imp.ordinal))
+        else:
+            gog_imports.append(imp.name.decode("ascii", "replace"))
+if not gog_imports:
+    raise SystemExit("No static GalaxyWrp.dll imports found in the supplied GOG executable.")
+missing = [name for name in gog_imports if name.startswith("ordinal #") or
+           ('S("GalaxyWrp.dll", ' + name + ')') not in shim_source]
+if missing:
+    raise SystemExit("Unshimmed GalaxyWrp imports: " + ", ".join(missing))
+print("Verified GalaxyWrp imports:", len(gog_imports), flush=True)
+
 # Bundle d3dx9_38.dll and install it automatically into a selected game folder.
 game_dll = ROOT / "game/d3dx9_38.dll"
 assets = ROOT / "port/android/app/src/main/assets"
