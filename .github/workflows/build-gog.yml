@@ -346,6 +346,13 @@ jobs:
           python tools/patch_gog_audio_mix.py
           if ($LASTEXITCODE -ne 0) { throw "Could not install the shared DirectSound/XAudio2 audio mixer" }
 
+      - name: Add visible DirectSound and XAudio2 diagnostics
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python tools/patch_gog_audio_diagnostics.py
+          if ($LASTEXITCODE -ne 0) { throw "Could not install audio diagnostics" }
+
       - name: Inject targeted GOG vtable crash diagnostics
         shell: pwsh
         run: |
