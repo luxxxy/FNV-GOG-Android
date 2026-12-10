@@ -339,6 +339,13 @@ jobs:
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw "GalaxyWrp import coverage validation failed" }
 
+      - name: Route DirectSound effects through the shared XAudio2 output
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python tools/patch_gog_audio_mix.py
+          if ($LASTEXITCODE -ne 0) { throw "Could not install the shared DirectSound/XAudio2 audio mixer" }
+
       - name: Inject targeted GOG vtable crash diagnostics
         shell: pwsh
         run: |
