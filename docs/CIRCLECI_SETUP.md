@@ -22,4 +22,4 @@ The pipeline also installs the DirectSound diagnostics patch and the launcher di
 
 ## Billing
 
-The configuration uses CircleCI's Windows medium executor. CircleCI's free plan has a monthly credit allowance; Windows compute consumes credits, so actual monthly build capacity depends on build duration and other usage. Check the CircleCI usage page before repeated builds.
+The pipeline uses CircleCI's Windows medium VM, billed at 40 credits per minute. CircleCI's Free plan currently includes 30,000 credits/month (equivalent to 6,000 minutes only on the 5-credit/minute small Docker class). If all 30,000 credits were available for Windows medium, that would be at most 750 Windows VM minutes per month; setup and compilation time both count. Check the project's usage page before repeated builds. Sources: [CircleCI plans](https://circleci.com/pricing/) and [credit price list](https://circleci.com/pricing/price-list/).
