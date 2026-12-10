@@ -111,4 +111,66 @@ if call not in src:
         raise SystemExit("Could not locate selected game folder in LauncherActivity")
     src = src.replace(anchor, anchor + "\n" + call, 1)
 java.write_text(src, encoding="utf-8")
+# Preserve the same stage timeout and progress diagnostics as the GitHub Actions build.
+regen = ROOT / "port/tools/regen_gen_falloutnv.py"
+src = regen.read_text(encoding="utf-8").replace("\r\n", "\n")
+old = """def run(*args, cwd=ROOT):
+    print(">", " ".join(args), flush=True)
+    subprocess.check_call([sys.executable, *args], cwd=cwd, env=dict(os.environ, LIFT_GAME="falloutnv"))"""
+new = """def run(*args, cwd=ROOT):
+    label = " ".join(args)
+    print("BEGIN native-code pass: " + label, flush=True)
+    try:
+        subprocess.run([sys.executable, *args], cwd=cwd,
+                       env=dict(os.environ, LIFT_GAME="falloutnv"),
+                       check=True, timeout=1500)
+    except subprocess.TimeoutExpired:
+        sys.exit("TIMEOUT: native-code pass exceeded 25 minutes: " + label)
+    print("DONE native-code pass: " + label, flush=True)"""
+if src.count(old) != 1:
+    raise SystemExit("Could not locate generator run() function")
+regen.write_text(src.replace(old, new, 1), encoding="utf-8")
+
+src = discover.read_text(encoding="utf-8").replace("\r\n", "\n")
+old = "        while True:\n            if a in seen_insn:"
+new = """        scan_steps = 0
+        while True:
+            scan_steps += 1
+            if scan_steps % 100000 == 0:
+                print("DISCOVER progress: function 0x%08X, instructions %d, blocks %d" % (start, scan_steps, len(blocks)), flush=True)
+            if a in seen_insn:"""
+if src.count(old) != 1:
+    raise SystemExit("Could not locate instruction scan loop")
+src = src.replace(old, new, 1)
+old = """    funcs = {}
+    work = deque(sorted(roots))
+    data_roots = set(roots)
+    while work:
+        f = work.popleft()"""
+new = """    funcs = {}
+    work = deque(sorted(roots))
+    data_roots = set(roots)
+    root_count = 0
+    while work:
+        root_count += 1
+        if root_count % 1000 == 0:
+            print("DISCOVER root queue: processed %d, functions %d, pending %d" % (root_count, len(funcs), len(work)), flush=True)
+        f = work.popleft()"""
+if src.count(old) != 1:
+    raise SystemExit("Could not locate main root-processing loop")
+src = src.replace(old, new, 1)
+old = """    def explore_all(work):
+        while work:
+            f = work.popleft()"""
+new = """    def explore_all(work):
+        closure_count = 0
+        while work:
+            closure_count += 1
+            if closure_count % 1000 == 0:
+                print("DISCOVER relocation closure: processed %d, functions %d, pending %d" % (closure_count, len(funcs), len(work)), flush=True)
+            f = work.popleft()"""
+if src.count(old) != 1:
+    raise SystemExit("Could not locate relocation closure loop")
+discover.write_text(src.replace(old, new, 1), encoding="utf-8")
+
 print("CircleCI GOG source preparation completed.")
