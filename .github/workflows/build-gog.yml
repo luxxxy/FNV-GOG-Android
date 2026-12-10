@@ -346,6 +346,13 @@ jobs:
           python tools/patch_gog_vcall_diagnostic.py
           if ($LASTEXITCODE -ne 0) { throw "Could not install targeted GOG vtable diagnostic" }
 
+      - name: Add isolated DirectSound sound-effects diagnostics
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python tools/patch_gog_dsound_diagnostics.py
+          if ($LASTEXITCODE -ne 0) { throw "Could not install DirectSound-only diagnostics" }
+
       - name: Build GOG-compatible APK
         timeout-minutes: 110
         shell: cmd
