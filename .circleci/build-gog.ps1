@@ -26,13 +26,7 @@ if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
     if ($LASTEXITCODE -ne 0) { throw "Python installation failed." }
     $env:PATH = "C:\Program Files\Python312;C:\Program Files\Python312\Scripts;$env:PATH"
 }
-if (-not (Get-Command java -ErrorAction SilentlyContinue)) {
-    choco install temurin17 -y --no-progress
-    if ($LASTEXITCODE -ne 0) { throw "JDK 17 installation failed." }
-    $javaHome = "C:\Program Files\Eclipse Adoptium"
-    $jdk = Get-ChildItem $javaHome -Directory | Where-Object Name -like "jdk-17*" | Sort-Object Name -Descending | Select-Object -First 1
-    if ($jdk) { $env:JAVA_HOME = $jdk.FullName; $env:PATH = "$($jdk.FullName)\bin;$env:PATH" }
-}
+# The upstream Windows build script installs its own portable JDK 17 into port/.jdk.
 python -m pip install --upgrade pip
 python -m pip install "capstone==5.0.9" "pefile==2024.8.26" cryptography
 if ($LASTEXITCODE -ne 0) { throw "Python dependency installation failed." }
