@@ -1,0 +1,30 @@
+version: 2.1
+
+jobs:
+  build-gog-apk:
+    machine:
+      image: "windows-server-2022-gui:current"
+    resource_class: windows.medium
+    working_directory: C:\\Users\\circleci\\project
+    environment:
+      RELEASE_TAG: gog-build-1
+    steps:
+      - checkout
+      - run:
+          name: Initialize original Android port submodule
+          command: |
+            git submodule update --init --recursive
+            if ($LASTEXITCODE -ne 0) { throw "Could not initialize the upstream Android port." }
+      - run:
+          name: Build GOG-compatible APK
+          command: |
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File .circleci/build-gog.ps1
+          no_output_timeout: 30m
+      - store_artifacts:
+          path: port/Fallout-debug.apk
+          destination: Fallout-GOG-Android-APK
+
+workflows:
+  build:
+    jobs:
+      - build-gog-apk
