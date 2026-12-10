@@ -23,7 +23,7 @@ diagnostic = r"""
             uint32_t v0 = 0, v1 = 0, v2 = 0, v3 = 0;
             fprintf(stderr, "GOG_VCALL target=%08x ret=%08x EAX(target)=%08x ECX(object)=%08x EDX(vtable)=%08x EBP=%08x ESP=%08x\n",
                     t, ret, target, obj, vt, c->r[5], esp);
-            if ((obj >= GUEST_IMAGE_BASE && obj <= GUEST_IMAGE_BASE + g_image_size - 16u) ||
+            if ((obj >= GUEST_IMAGE_BASE && obj <= GUEST_IMAGE_BASE + 0x01010000u - 16u) ||
                 (obj >= GUEST_HEAP_BASE && obj <= GUEST_HEAP_END - 16u) ||
                 (obj >= GUEST_VA_BASE && obj <= GUEST_VA_END - 16u)) {
                 o0 = M32(obj); o1 = M32(obj + 4); o2 = M32(obj + 8); o3 = M32(obj + 12);
@@ -33,7 +33,7 @@ diagnostic = r"""
             } else {
                 fprintf(stderr, "GOG_VCALL object pointer outside mapped guest ranges\n");
             }
-            if ((vt >= GUEST_IMAGE_BASE && vt <= GUEST_IMAGE_BASE + g_image_size - 32u) ||
+            if ((vt >= GUEST_IMAGE_BASE && vt <= GUEST_IMAGE_BASE + 0x01010000u - 32u) ||
                 (vt >= GUEST_HEAP_BASE && vt <= GUEST_HEAP_END - 32u) ||
                 (vt >= GUEST_VA_BASE && vt <= GUEST_VA_END - 32u)) {
                 v0 = M32(vt); v1 = M32(vt + 4); v2 = M32(vt + 8); v3 = M32(vt + 12);
