@@ -22,6 +22,9 @@ jobs:
             powershell.exe -NoProfile -ExecutionPolicy Bypass -File .circleci/build-gog.ps1
           no_output_timeout: 30m
       - store_artifacts:
+          path: circleci-build-diagnostic.log
+          destination: diagnostics/circleci-build-diagnostic.log
+      - store_artifacts:
           path: port/Fallout-debug.apk
           destination: Fallout-GOG-Android-APK
 
