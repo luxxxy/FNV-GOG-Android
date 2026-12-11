@@ -2,6 +2,25 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 $ProgressPreference = "SilentlyContinue"
 $repo = (Get-Location).Path
+
+# Persist the complete build output so failures can be diagnosed without copying CircleCI logs.
+$transcriptPath = Join-Path $repo "circleci-build-diagnostic.log"
+Start-Transcript -Path $transcriptPath -Force | Out-Null
+trap {
+    $record = $_
+    "`n===== TERMINATING ERROR =====" | Add-Content -LiteralPath $transcriptPath
+    ($record | Format-List * -Force | Out-String) | Add-Content -LiteralPath $transcriptPath
+    try { Stop-Transcript | Out-Null } catch {}
+    throw $record
+}
+
+Write-Host "=== CircleCI GOG build preflight ==="
+Write-Host ("Working directory: " + $repo)
+Write-Host ("PowerShell: " + $PSVersionTable.PSVersion)
+Write-Host ("Java command: " + ((Get-Command java -ErrorAction SilentlyContinue).Source))
+Write-Host ("Python command: " + ((Get-Command python -ErrorAction SilentlyContinue).Source))
+try { & java -version 2>&1 | Out-Host } catch { Write-Host ("Java version check failed: " + $_) }
+try { & python --version 2>&1 | Out-Host } catch { Write-Host ("Python version check failed: " + $_) }
 $game = Join-Path $repo "game"
 New-Item -ItemType Directory -Force $game | Out-Null
 
@@ -92,3 +111,4 @@ if ($LASTEXITCODE -ne 0) { throw "GOG Android build failed with exit code $LASTE
 $apk = Join-Path $repo "port/Fallout-debug.apk"
 if (-not (Test-Path $apk)) { throw "Build completed without port/Fallout-debug.apk." }
 Write-Host "APK ready: $apk"
+Stop-Transcript | Out-Null
