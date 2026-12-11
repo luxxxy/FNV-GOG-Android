@@ -8,9 +8,14 @@ $transcriptPath = Join-Path $repo "circleci-build-diagnostic.log"
 Start-Transcript -Path $transcriptPath -Force | Out-Null
 trap {
     $record = $_
-    "`n===== TERMINATING ERROR =====" | Add-Content -LiteralPath $transcriptPath
-    ($record | Format-List * -Force | Out-String) | Add-Content -LiteralPath $transcriptPath
+    # Stop-Transcript releases its exclusive file handle before we append the error details.
     try { Stop-Transcript | Out-Null } catch {}
+    try {
+        "`n===== TERMINATING ERROR =====" | Add-Content -LiteralPath $transcriptPath
+        ($record | Format-List * -Force | Out-String) | Add-Content -LiteralPath $transcriptPath
+    } catch {
+        Write-Host ("Could not append terminating error to transcript: " + $_)
+    }
     throw $record
 }
 
