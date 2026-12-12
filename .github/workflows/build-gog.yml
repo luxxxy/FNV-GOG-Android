@@ -57,9 +57,15 @@ jobs:
           New-Item -ItemType Directory -Force $extract | Out-Null
           $process = Start-Process -FilePath $installer -ArgumentList "/Q", "/T:$extract" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "DirectX redistributable extraction failed: $($process.ExitCode)" }
-          $dll = Get-ChildItem -Path $extract -Filter "d3dx9_38.dll" -Recurse | Select-Object -First 1
-          if (-not $dll) { throw "DirectX redistributable did not contain d3dx9_38.dll." }
-          Copy-Item $dll.FullName (Join-Path "game" "d3dx9_38.dll") -Force
+          $cabExtract = Join-Path $extract "cabinet_contents"
+          New-Item -ItemType Directory -Force $cabExtract | Out-Null
+          $cab = Get-ChildItem -Path $extract -Filter "*.cab" -Recurse | Where-Object { $_.Name -match "d3dx9_38" } | Select-Object -First 1
+          if (-not $cab) { throw "DirectX redistributable did not contain the d3dx9_38 cabinet." }
+          & expand.exe "-F:d3dx9_38.dll" $cab.FullName $cabExtract
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract d3dx9_38.dll from $($cab.Name)." }
+          $dll = Join-Path $cabExtract "d3dx9_38.dll"
+          if (-not (Test-Path $dll)) { throw "d3dx9_38.dll was not found after cabinet extraction." }
+          Copy-Item $dll (Join-Path "game" "d3dx9_38.dll") -Force
           Write-Host "Restored d3dx9_38.dll from Microsoft's DirectX June 2010 redistributable."
 
       - name: Set up Android SDK
