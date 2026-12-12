@@ -375,7 +375,7 @@ jobs:
             '                for a in b["insns"]:',
             '                    off = a - TEXT_LO',
             '                    size = decode(a).size',
-            '                    cov[off:off + size] = b"\\x01" * size'
+            '                    cov[off:off + size] = bytes([1]) * size'
           ) -join "`n"
           if (-not $source.Contains($old)) { throw "Could not locate coverage() byte-marking loop; refusing optimization." }
           $source = $source.Replace($old, $new)
@@ -391,7 +391,7 @@ jobs:
             '                    for x in b["insns"]:',
             '                        off = x - TEXT_LO',
             '                        size = decode(x).size',
-            '                        cov[off:off + size] = b"\\x01" * size'
+            '                        cov[off:off + size] = bytes([1]) * size'
           ) -join "`n"
           if (-not $source.Contains($oldGap)) { throw "Could not locate gap-fill byte-marking loop; refusing optimization." }
           $source = $source.Replace($oldGap, $newGap)
@@ -399,7 +399,11 @@ jobs:
           [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
           python -m py_compile $path
           if ($LASTEXITCODE -ne 0) { throw "Optimized discovery script failed Python syntax validation." }
-          Write-Host "Gap-filling coverage now uses C-level bytearray slices and reports progress."
+          $patched = [IO.File]::ReadAllText($path)
+          if (($patched.Split('bytes([1]) * size').Count - 1) -ne 2) { throw "Expected both coverage loops to use one-byte slice assignments." }
+          python -c "assert bytes([1]) * 3 == bytes((1, 1, 1))"
+          if ($LASTEXITCODE -ne 0) { throw "Bytearray slice-value validation failed." }
+          Write-Host "Gap-filling coverage now uses verified one-byte C-level bytearray slices and reports progress."
       - name: Register GOG GalaxyWrp imports against the original offline Steam shims
         shell: pwsh
         run: |
