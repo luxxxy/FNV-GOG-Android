@@ -231,6 +231,65 @@ jobs:
           ) -join "`n"
           if (-not $source.Contains($closureOld)) { throw "Could not locate relocation-closure loop; refusing to patch." }
           $source = $source.Replace($closureOld, $closureNew)
+          $stageNeedle = '    explore_all(later)'
+          $stageReplacement = @(
+            '    print("DISCOVER stage: begin relocation-pointer closure, roots %d" % len(later), flush=True)',
+            '    explore_all(later)',
+            '    print("DISCOVER stage: relocation-pointer closure complete, functions %d" % len(funcs), flush=True)'
+          ) -join "`n"
+          if (-not $source.Contains($stageNeedle)) { throw "Could not locate relocation-pointer closure call; refusing to patch." }
+          $source = $source.Replace($stageNeedle, $stageReplacement)
+          $immNeedle = '    imm_roots = set()'
+          $immReplacement = @(
+            '    print("DISCOVER stage: begin immediate-pointer scan, functions %d" % len(funcs), flush=True)',
+            '    imm_roots = set()'
+          ) -join "`n"
+          if (-not $source.Contains($immNeedle)) { throw "Could not locate immediate-pointer scan; refusing to patch." }
+          $source = $source.Replace($immNeedle, $immReplacement)
+          $scanOld = @(
+            '    for f, blocks in funcs.items():',
+            '        for b in blocks.values():',
+            '            for a in b["insns"]:'
+          ) -join "`n"
+          $scanNew = @(
+            '    scanned_functions = 0',
+            '    scanned_instructions = 0',
+            '    for f, blocks in funcs.items():',
+            '        scanned_functions += 1',
+            '        if scanned_functions % 100 == 0:',
+            '            print("DISCOVER immediate scan: functions %d/%d, instructions %d, roots %d" % (scanned_functions, len(funcs), scanned_instructions, len(imm_roots)), flush=True)',
+            '        for b in blocks.values():',
+            '            for a in b["insns"]:',
+            '                scanned_instructions += 1',
+            '                if scanned_instructions % 250000 == 0:',
+            '                    print("DISCOVER immediate scan: functions %d/%d, instructions %d, roots %d" % (scanned_functions, len(funcs), scanned_instructions, len(imm_roots)), flush=True)'
+          ) -join "`n"
+          if (-not $source.Contains($scanOld)) { throw "Could not locate immediate-pointer scan loops; refusing to patch." }
+          $source = $source.Replace($scanOld, $scanNew)
+          $workNeedle = '    work = deque(sorted(imm_roots - set(funcs)))'
+          $workReplacement = @(
+            '    print("DISCOVER stage: immediate-pointer scan complete, roots %d" % len(imm_roots), flush=True)',
+            '    work = deque(sorted(imm_roots - set(funcs)))',
+            '    print("DISCOVER stage: begin immediate-root closure, pending %d" % len(work), flush=True)'
+          ) -join "`n"
+          if (-not $source.Contains($workNeedle)) { throw "Could not locate immediate-root queue; refusing to patch." }
+          $source = $source.Replace($workNeedle, $workReplacement)
+          $immLoopOld = @(
+            '    while work:',
+            '        f = work.popleft()',
+            '        if f in funcs or f in bad_starts:'
+          ) -join "`n"
+          $immLoopNew = @(
+            '    imm_processed = 0',
+            '    while work:',
+            '        imm_processed += 1',
+            '        if imm_processed % 1000 == 0:',
+            '            print("DISCOVER immediate closure: processed %d, functions %d, pending %d" % (imm_processed, len(funcs), len(work)), flush=True)',
+            '        f = work.popleft()',
+            '        if f in funcs or f in bad_starts:'
+          ) -join "`n"
+          if (-not $source.Contains($immLoopOld)) { throw "Could not locate immediate-root closure loop; refusing to patch." }
+          $source = $source.Replace($immLoopOld, $immLoopNew)
           [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
 
       - name: Register GOG GalaxyWrp imports against the original offline Steam shims
