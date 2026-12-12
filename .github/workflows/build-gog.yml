@@ -144,7 +144,7 @@ jobs:
             '                       env=dict(os.environ, LIFT_GAME="falloutnv"),',
             '                       check=True, timeout=5400)',
             '    except subprocess.TimeoutExpired:',
-            '        sys.exit("TIMEOUT: native-code pass exceeded 25 minutes: " + label)',
+            '        sys.exit("TIMEOUT: native-code pass exceeded 90 minutes: " + label)',
             '    print("DONE native-code pass: " + label, flush=True)'
           )
           $old = $oldLines -join "`n"
@@ -170,6 +170,30 @@ jobs:
           ) -join "`n"
           if (-not $source.Contains($old)) { throw "Could not locate explore_function instruction loop; refusing to patch." }
           $source = $source.Replace($old, $new)
+          $blockOld = @(
+            '    work = deque([start])',
+            '    leaders = {start}',
+            '    calls = set()',
+            '    seen_insn = {}',
+            '    carry = {}  # fallthrough of a conditional jump keeps the history (switch bounds)',
+            '    while work:',
+            '        a = work.popleft()'
+          ) -join "`n"
+          $blockNew = @(
+            '    work = deque([start])',
+            '    leaders = {start}',
+            '    calls = set()',
+            '    seen_insn = {}',
+            '    carry = {}  # fallthrough of a conditional jump keeps the history (switch bounds)',
+            '    block_steps = 0',
+            '    while work:',
+            '        block_steps += 1',
+            '        if block_steps % 10000 == 0:',
+            '            print("DISCOVER function blocks: start 0x%08X, blocks %d, pending %d" % (start, block_steps, len(work)), flush=True)',
+            '        a = work.popleft()'
+          ) -join "`n"
+          if (-not $source.Contains($blockOld)) { throw "Could not locate explore_function work queue; refusing to patch." }
+          $source = $source.Replace($blockOld, $blockNew)
           $rootOld = @(
             '    funcs = {}',
             '    work = deque(sorted(roots))',
@@ -185,7 +209,8 @@ jobs:
             '    while work:',
             '        root_count += 1',
             '        if root_count % 1000 == 0:',
-            '            print("DISCOVER root queue: processed %d, functions %d, pending %d" % (root_count, len(funcs), len(work)), flush=True)',
+            '            f = work[0]',
+            '            print("DISCOVER root queue: processed %d, functions %d, pending %d, active 0x%08X" % (root_count, len(funcs), len(work), f), flush=True)',
             '        f = work.popleft()'
           ) -join "`n"
           if (-not $source.Contains($rootOld)) { throw "Could not locate main root-processing loop; refusing to patch." }
