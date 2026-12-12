@@ -303,16 +303,178 @@ jobs:
             if (-not $source.Contains($needle)) { throw "Could not locate discover.py imports." }
             $source = $source.Replace($needle, $needle + "`nimport time")
           }
-          $needle = "        blocks, calls = explore_function(f)"
+          $pattern = '(?m)^([ \t]*)blocks, calls = explore_function\(f\)[ \t]*
+          $source = $source.Replace('scan_steps % 100000 == 0', 'scan_steps % 10000 == 0')
+          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
+          python -m py_compile $path
+          if ($LASTEXITCODE -ne 0) { throw "Per-function diagnostic instrumentation failed syntax validation." }
+          Write-Host "Per-function start/end timing and finer instruction progress enabled."
+      - name: Avoid the redundant full immediate-pointer rescan
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $path = "port/tools/discover.py"
+          $source = [regex]::Replace([IO.File]::ReadAllText($path), "\r\n", "\n")
+
+          $needle = "_cache = {}"
+          if (-not $source.Contains($needle)) { throw "Could not locate decoder cache." }
+          $source = $source.Replace($needle, $needle + [Environment]::NewLine + "discovered_immediate_roots = set()")
+
+          $needle = "    calls = set()"
+          if (-not $source.Contains($needle)) { throw "Could not locate function-local call set." }
+          $source = $source.Replace($needle, $needle + [Environment]::NewLine + "    local_immediate_roots = set()")
+
+          $needle = "            g = set(i.groups)"
           $replacement = @(
-            '        started = time.monotonic()',
-            '        print("DISCOVER function begin: 0x%08X, discovered %d, pending %d" % (f, len(funcs), len(work)), flush=True)',
-            '        blocks, calls = explore_function(f)',
-            '        print("DISCOVER function end: 0x%08X, elapsed %.1fs, decoded functions %d" % (f, time.monotonic() - started, len(funcs)), flush=True)'
-          ) -join "`n"
-          $count = ([regex]::Matches($source, [regex]::Escape($needle))).Count
-          if ($count -lt 2) { throw "Expected multiple function-discovery call sites; found $count." }
+            "            g = set(i.groups)",
+            "            if i.id != x86.X86_INS_CALL and x86.X86_GRP_JUMP not in g:",
+            "                for op in i.operands:",
+            "                    if op.type == x86.X86_OP_IMM and in_text(op.imm & 0xFFFFFFFF):",
+            "                        local_immediate_roots.add(op.imm & 0xFFFFFFFF)"
+          ) -join [Environment]::NewLine
+          if (-not $source.Contains($needle)) { throw "Could not locate decoded-instruction group check." }
           $source = $source.Replace($needle, $replacement)
+
+          $needle = "    return blocks, calls"
+          $replacement = "    discovered_immediate_roots.update(local_immediate_roots)" + [Environment]::NewLine + $needle
+          if (-not $source.Contains($needle)) { throw "Could not locate successful function return." }
+          $source = $source.Replace($needle, $replacement)
+
+          $startMarker = '    print("DISCOVER stage: begin immediate-pointer scan, functions %d" % len(funcs), flush=True)'
+          $endMarker = '    print("DISCOVER stage: immediate-pointer scan complete, roots %d" % len(imm_roots), flush=True)'
+          $start = $source.IndexOf($startMarker)
+          if ($start -lt 0) { throw "Could not locate instrumented immediate-pointer scan start." }
+          $finish = $source.IndexOf($endMarker, $start)
+          if ($finish -lt $start) { throw "Could not locate instrumented immediate-pointer scan end." }
+          $replacement = @(
+            '    print("DISCOVER stage: immediate-pointer roots collected during CFG decoding: %d" % len(discovered_immediate_roots), flush=True)',
+            '    imm_roots = discovered_immediate_roots'
+          ) -join [Environment]::NewLine
+          $source = $source.Substring(0, $start) + $replacement + [Environment]::NewLine + $source.Substring($finish + $endMarker.Length)
+
+          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
+          python -m py_compile $path
+          if ($LASTEXITCODE -ne 0) { throw "Optimized function-discovery script failed syntax validation." }
+          Write-Host "Immediate-pointer roots are now collected during the original CFG traversal; the redundant second decode pass is removed."
+      - name: Register GOG GalaxyWrp imports against the original offline Steam shims
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $path = "port/runtime/marvel_shims.c"
+          $source = [IO.File]::ReadAllText($path)
+          $aliases = @(
+            'SHIM(SteamApi_RestartAppIfNecessary) { RETC(0); }',
+            'SHIM(SteamApi_Init) { LOG("SteamApi_Init: offline stub"); RETC(1); }',
+            'SHIM(SteamApi_Shutdown) { RETC(0); }',
+            'SHIM(SteamApi_RunCallbacks) { RETC(0); }',
+            'SHIM(SteamApi_RegisterCallback) { RETC(0); }',
+            'SHIM(SteamApi_UnregisterCallback) { RETC(0); }',
+            'SHIM(SteamApi_IsSteamRunning) { RETC(1); }'
+          )
+          $needle = 'SHIM(SteamAPI_IsSteamRunning) { RETC(1); }'
+          if (-not $source.Contains($needle)) { throw "Original SteamAPI_IsSteamRunning shim not found." }
+          foreach ($line in $aliases) {
+            $symbol = $line.Substring(5, $line.IndexOf(')') - 5)
+            if (-not $source.Contains("SHIM($symbol)")) {
+              $source = $source.Replace($needle, $needle + [Environment]::NewLine + $line)
+              $needle = $line
+            }
+          }
+          $entries = @(
+            ' S("GalaxyWrp.dll", SteamAPI_RestartAppIfNecessary)',
+            ' S("GalaxyWrp.dll", SteamAPI_Init)',
+            ' S("GalaxyWrp.dll", SteamAPI_Shutdown)',
+            ' S("GalaxyWrp.dll", SteamAPI_RunCallbacks)',
+            ' S("GalaxyWrp.dll", SteamAPI_RegisterCallback)',
+            ' S("GalaxyWrp.dll", SteamAPI_UnregisterCallback)',
+            ' S("GalaxyWrp.dll", SteamUser)',
+            ' S("GalaxyWrp.dll", SteamApps)',
+            ' S("GalaxyWrp.dll", SteamUtils)',
+            ' S("GalaxyWrp.dll", SteamUserStats)',
+            ' S("GalaxyWrp.dll", SteamRemoteStorage)',
+            ' S("GalaxyWrp.dll", SteamFriends)',
+            ' S("GalaxyWrp.dll", SteamAPI_IsSteamRunning)',
+            ' S("GalaxyWrp.dll", SteamApi_RestartAppIfNecessary)',
+            ' S("GalaxyWrp.dll", SteamApi_Init)',
+            ' S("GalaxyWrp.dll", SteamApi_Shutdown)',
+            ' S("GalaxyWrp.dll", SteamApi_RunCallbacks)',
+            ' S("GalaxyWrp.dll", SteamApi_RegisterCallback)',
+            ' S("GalaxyWrp.dll", SteamApi_UnregisterCallback)',
+            ' S("GalaxyWrp.dll", SteamApi_IsSteamRunning)'
+          )
+          $marker = '    S("steam_api.dll", SteamAPI_RestartAppIfNecessary)'
+          if (-not $source.Contains($marker)) { throw "Original Steam API registration marker not found." }
+          foreach ($entry in $entries) {
+            if (-not $source.Contains($entry)) {
+              $source = $source.Replace($marker, $marker + $entry)
+            }
+          }
+          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
+
+      - name: Verify every static GalaxyWrp import has a native shim
+        shell: pwsh
+        run: |
+          @'
+          import pefile, re, sys
+          pe = pefile.PE("game/FalloutNV.exe")
+          source = open("port/runtime/marvel_shims.c", encoding="utf-8").read()
+          imports = []
+          for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
+              dll = (entry.dll or b"").decode("ascii", "replace").lower()
+              if dll != "galaxywrp.dll":
+                  continue
+              for imp in entry.imports:
+                  if imp.name is None:
+                      imports.append((None, imp.ordinal))
+                  else:
+                      imports.append((imp.name.decode("ascii", "replace"), None))
+          if not imports:
+              raise SystemExit("GOG executable has no static GalaxyWrp.dll imports; expected at least SteamAPI_Init")
+          missing = []
+          for name, ordinal in imports:
+              if name is None:
+                  missing.append("ordinal #" + str(ordinal))
+                  continue
+              macro = 'S("GalaxyWrp.dll", ' + name + ')'
+              direct = '{"GalaxyWrp.dll", "' + name + '",'
+              if macro not in source and direct not in source:
+                  missing.append(name)
+              else:
+                  print("GalaxyWrp import shim verified:", name)
+
+          if missing:
+              raise SystemExit("Unshimmed GalaxyWrp imports: " + ", ".join(missing))
+          print("Verified", len(imports), "static GalaxyWrp imports")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "GalaxyWrp import coverage validation failed" }
+
+      - name: Build GOG-compatible APK
+        timeout-minutes: 110
+        shell: cmd
+        run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
+
+      - name: Publish APK as a private workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fallout-GOG-Android-APK
+          path: port/Fallout-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+
+          $matches = [regex]::Matches($source, $pattern)
+          if ($matches.Count -ne 3) { throw "Expected exactly 3 function-discovery call sites; found $($matches.Count)." }
+          $evaluator = [System.Text.RegularExpressions.MatchEvaluator]{
+            param($match)
+            $indent = $match.Groups[1].Value
+            @(
+              "${indent}started = time.monotonic()",
+              "${indent}print(\"DISCOVER function begin: 0x%08X, discovered %d, pending %d\" % (f, len(funcs), len(work)), flush=True)",
+              "${indent}blocks, calls = explore_function(f)",
+              "${indent}print(\"DISCOVER function end: 0x%08X, elapsed %.1fs, decoded functions %d\" % (f, time.monotonic() - started, len(funcs)), flush=True)"
+            ) -join "`n"
+          }
+          $source = [regex]::Replace($source, $pattern, $evaluator)
           $source = $source.Replace('scan_steps % 100000 == 0', 'scan_steps % 10000 == 0')
           [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
           python -m py_compile $path
