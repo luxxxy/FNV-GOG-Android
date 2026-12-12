@@ -29,5 +29,15 @@ echo.
 echo Reusing generated native code only when it matches the cached GOG inputs...
 set "FNV_EXTRA_ROOTS=0x00FDE590"
 echo Adding runtime-reported GOG function RVA 0x00FDE590 to function discovery.
+rem The upstream script only checks exe_table.c; require the completion marker as well.
+if not exist "%PORT_DIR%\gen\GAME" (
+  if exist "%PORT_DIR%\gen" rmdir /s /q "%PORT_DIR%\gen"
+  if exist "%PORT_DIR%\analysis" rmdir /s /q "%PORT_DIR%\analysis"
+)
 call "%PORT_DIR%\build_windows_falloutnv.bat" "%GAME_DIR%"
-exit /b %errorlevel%
+if errorlevel 1 exit /b %errorlevel%
+if /i "%FNV_NATIVE_ONLY%"=="1" (
+  echo Native code generation stage completed.
+  exit /b 0
+)
+exit /b 0
