@@ -292,6 +292,53 @@ jobs:
           $source = $source.Replace($immLoopOld, $immLoopNew)
           [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
 
+      - name: Avoid the redundant full immediate-pointer rescan
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $path = "port/tools/discover.py"
+          $source = [regex]::Replace([IO.File]::ReadAllText($path), "\r\n", "\n")
+
+          $needle = "_cache = {}"
+          if (-not $source.Contains($needle)) { throw "Could not locate decoder cache." }
+          $source = $source.Replace($needle, $needle + [Environment]::NewLine + "discovered_immediate_roots = set()")
+
+          $needle = "    calls = set()"
+          if (-not $source.Contains($needle)) { throw "Could not locate function-local call set." }
+          $source = $source.Replace($needle, $needle + [Environment]::NewLine + "    local_immediate_roots = set()")
+
+          $needle = "            g = set(i.groups)"
+          $replacement = @(
+            "            g = set(i.groups)",
+            "            if i.id != x86.X86_INS_CALL and x86.X86_GRP_JUMP not in g:",
+            "                for op in i.operands:",
+            "                    if op.type == x86.X86_OP_IMM and in_text(op.imm & 0xFFFFFFFF):",
+            "                        local_immediate_roots.add(op.imm & 0xFFFFFFFF)"
+          ) -join [Environment]::NewLine
+          if (-not $source.Contains($needle)) { throw "Could not locate decoded-instruction group check." }
+          $source = $source.Replace($needle, $replacement)
+
+          $needle = "    return blocks, calls"
+          $replacement = "    discovered_immediate_roots.update(local_immediate_roots)" + [Environment]::NewLine + $needle
+          if (-not $source.Contains($needle)) { throw "Could not locate successful function return." }
+          $source = $source.Replace($needle, $replacement)
+
+          $startMarker = '    print("DISCOVER stage: begin immediate-pointer scan, functions %d" % len(funcs), flush=True)'
+          $endMarker = '    print("DISCOVER stage: immediate-pointer scan complete, roots %d" % len(imm_roots), flush=True)'
+          $start = $source.IndexOf($startMarker)
+          if ($start -lt 0) { throw "Could not locate instrumented immediate-pointer scan start." }
+          $finish = $source.IndexOf($endMarker, $start)
+          if ($finish -lt $start) { throw "Could not locate instrumented immediate-pointer scan end." }
+          $replacement = @(
+            '    print("DISCOVER stage: immediate-pointer roots collected during CFG decoding: %d" % len(discovered_immediate_roots), flush=True)',
+            '    imm_roots = discovered_immediate_roots'
+          ) -join [Environment]::NewLine
+          $source = $source.Substring(0, $start) + $replacement + $source.Substring($finish)
+
+          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
+          python -m py_compile $path
+          if ($LASTEXITCODE -ne 0) { throw "Optimized function-discovery script failed syntax validation." }
+          Write-Host "Immediate-pointer roots are now collected during the original CFG traversal; the redundant second decode pass is removed."
       - name: Register GOG GalaxyWrp imports against the original offline Steam shims
         shell: pwsh
         run: |
