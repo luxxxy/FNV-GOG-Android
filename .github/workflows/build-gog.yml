@@ -142,7 +142,7 @@ jobs:
             '    try:',
             '        subprocess.run([sys.executable, *args], cwd=cwd,',
             '                       env=dict(os.environ, LIFT_GAME="falloutnv"),',
-            '                       check=True, timeout=1500)',
+            '                       check=True, timeout=5400)',
             '    except subprocess.TimeoutExpired:',
             '        sys.exit("TIMEOUT: native-code pass exceeded 25 minutes: " + label)',
             '    print("DONE native-code pass: " + label, flush=True)'
