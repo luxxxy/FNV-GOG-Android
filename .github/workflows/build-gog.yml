@@ -497,7 +497,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "GalaxyWrp import coverage validation failed" }
 
       - name: Restore cached native code generation for these exact GOG inputs
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            port/gen
+            port/analysis
+          key: ${{ runner.os }}-fnv-gog-native-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
+
+      - name: Generate complete native code for GOG executable and DLLs
+        timeout-minutes: 105
+        shell: cmd
+        env:
+          FNV_NATIVE_ONLY: "1"
+        run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
+
+      - name: Save completed native code before APK compilation
+        if: success()
+        uses: actions/cache/save@v4
         with:
           path: |
             port/gen
@@ -505,7 +521,7 @@ jobs:
           key: ${{ runner.os }}-fnv-gog-native-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
 
       - name: Build GOG-compatible APK
-        timeout-minutes: 110
+        timeout-minutes: 30
         shell: cmd
         run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
 
