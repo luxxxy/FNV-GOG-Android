@@ -333,7 +333,7 @@ jobs:
             '    print("DISCOVER stage: immediate-pointer roots collected during CFG decoding: %d" % len(discovered_immediate_roots), flush=True)',
             '    imm_roots = discovered_immediate_roots'
           ) -join [Environment]::NewLine
-          $source = $source.Substring(0, $start) + $replacement + $source.Substring($finish)
+          $source = $source.Substring(0, $start) + $replacement + [Environment]::NewLine + $source.Substring($finish + $endMarker.Length)
 
           [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
           python -m py_compile $path
