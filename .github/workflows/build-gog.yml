@@ -44,6 +44,24 @@ jobs:
             if (-not (Test-Path (Join-Path "game" $name))) { throw "Missing release asset: $name" }
           }
 
+      - name: Restore DirectX 9 runtime dependency for the original port build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $page = Invoke-WebRequest -Uri "https://www.microsoft.com/en-us/download/details.aspx?id=8109"
+          $match = [regex]::Match($page.Content, 'https://download\.microsoft\.com/[^"'' ]+directx_Jun2010_redist\.exe', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+          if (-not $match.Success) { throw "Could not locate Microsoft's DirectX June 2010 redistributable download." }
+          $installer = Join-Path $env:RUNNER_TEMP "directx_jun2010_redist.exe"
+          Invoke-WebRequest -Uri $match.Value -OutFile $installer
+          $extract = Join-Path $env:RUNNER_TEMP "directx_jun2010"
+          New-Item -ItemType Directory -Force $extract | Out-Null
+          $process = Start-Process -FilePath $installer -ArgumentList "/Q", "/T:$extract" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "DirectX redistributable extraction failed: $($process.ExitCode)" }
+          $dll = Get-ChildItem -Path $extract -Filter "d3dx9_38.dll" -Recurse | Select-Object -First 1
+          if (-not $dll) { throw "DirectX redistributable did not contain d3dx9_38.dll." }
+          Copy-Item $dll.FullName (Join-Path "game" "d3dx9_38.dll") -Force
+          Write-Host "Restored d3dx9_38.dll from Microsoft's DirectX June 2010 redistributable."
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
