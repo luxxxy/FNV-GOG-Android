@@ -496,6 +496,14 @@ jobs:
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw "GalaxyWrp import coverage validation failed" }
 
+      - name: Restore cached native code generation for these exact GOG inputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            port/gen
+            port/analysis
+          key: ${{ runner.os }}-fnv-gog-native-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
+
       - name: Build GOG-compatible APK
         timeout-minutes: 110
         shell: cmd
