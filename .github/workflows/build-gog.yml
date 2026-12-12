@@ -292,23 +292,13 @@ jobs:
           $source = $source.Replace($immLoopOld, $immLoopNew)
           [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
 
-      - name: Report per-function discovery timing
+      - name: Validate discovery progress instrumentation
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $path = "port/tools/discover.py"
-          $source = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
-          if (-not $source.Contains("import time")) {
-            $needle = "import sys"
-            if (-not $source.Contains($needle)) { throw "Could not locate discover.py imports." }
-            $source = $source.Replace($needle, $needle + "`nimport time")
-          }
-          $pattern = '(?m)^([ \t]*)blocks, calls = explore_function\(f\)[ \t]*
-          $source = $source.Replace('scan_steps % 100000 == 0', 'scan_steps % 10000 == 0')
-          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
-          python -m py_compile $path
-          if ($LASTEXITCODE -ne 0) { throw "Per-function diagnostic instrumentation failed syntax validation." }
-          Write-Host "Per-function start/end timing and finer instruction progress enabled."
+          python -m py_compile "port/tools/discover.py"
+          if ($LASTEXITCODE -ne 0) { throw "Discovery progress instrumentation failed syntax validation." }
+          Write-Host "Discovery progress instrumentation passed Python syntax validation."
       - name: Avoid the redundant full immediate-pointer rescan
         shell: pwsh
         run: |
