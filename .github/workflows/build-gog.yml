@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: fnv-gog-clean-\${{ github.ref }}
+  group: fnv-gog-clean-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -49,8 +49,8 @@ jobs:
       - name: Download the user's four GOG game inputs
         shell: pwsh
         env:
-          GH_TOKEN: \${{ github.token }}
-          RELEASE_TAG: \${{ github.event.inputs.release_tag || 'gog-build-1' }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.release_tag || 'gog-build-1' }}
         run: |
           New-Item -ItemType Directory -Force game | Out-Null
           gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "FalloutNV.exe" --dir game
