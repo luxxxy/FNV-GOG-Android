@@ -141,6 +141,29 @@ jobs:
           $source = $source.Replace($needle, $replacement)
           [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
 
+      - name: Lift the runtime-reported DirectX LES entry point
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $path = "port/tools/lift.py"
+          $source = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
+          $junk = '    "les", "lds", "arpl", "bound", "into", "sti", "cli", "daa", "das", "aaa", "aas", "aam",'
+          $clean = '    "lds", "arpl", "bound", "into", "sti", "cli", "daa", "das", "aaa", "aas", "aam",'
+          if (-not $source.Contains($junk)) { throw "Could not locate LES junk-opcode classification." }
+          $source = $source.Replace($junk, $clean)
+          $needle = '        if mn == "mov":'
+          $les = @(
+            '        if mn == "les":',
+            '            # Win32 uses a flat ES segment; load the 32-bit offset.',
+            '            e(self.set(i, ops[0], "M32(%s)" % self.addr(i, ops[1])))',
+            '        elif mn == "mov":'
+          ) -join "`n"
+          if (-not $source.Contains($needle)) { throw "Could not locate mov instruction lowering." }
+          $source = $source.Replace($needle, $les)
+          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
+          python -m py_compile $path
+          if ($LASTEXITCODE -ne 0) { throw "Patched LES lifter did not compile." }
+
       - name: Add stage markers and per-pass timeouts to the original port generator
         shell: pwsh
         run: |
@@ -576,7 +599,7 @@ jobs:
           path: |
             port/gen
             port/analysis
-          key: ${{ runner.os }}-fnv-gog-native-v3-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
+          key: ${{ runner.os }}-fnv-gog-native-v4-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
 
       - name: Generate complete native code for GOG executable and DLLs
         timeout-minutes: 105
@@ -622,8 +645,8 @@ jobs:
           if ([IO.File]::ReadAllText("port/gen/GAME").Trim() -ne "falloutnv") {
             throw "Native generation completion marker does not identify Fallout New Vegas."
           }
-          python -c "import json; d=json.load(open('port/analysis/functions_d3dx.json')); addr='0x8367641'; assert addr in d['functions'], 'Missing runtime-reported d3dx9_38.dll function 0x08367641'; print('Verified d3dx9_38.dll function 0x08367641 is in native discovery output.')"
-          if ($LASTEXITCODE -ne 0) { throw "Runtime-reported d3dx9_38.dll function was not discovered." }
+          python -c "from pathlib import Path; h=Path('port/gen/funcs_d3dx.h').read_text(); assert 'f_8367641' in h, 'Missing lifted d3dx9_38.dll function 0x08367641'; r=Path('port/gen/d3dx9_rejected.json').read_text(); assert '0x8367641' not in r, 'Runtime-reported d3dx9_38.dll function was rejected by the lifter'; print('Verified 0x08367641 has a native function implementation.')"
+          if ($LASTEXITCODE -ne 0) { throw "Runtime-reported d3dx9_38.dll function was not lifted into native code." }
           Write-Host "All five native modules validated; APK compilation can proceed."
 
       - name: Save completed native code before APK compilation
@@ -633,7 +656,7 @@ jobs:
           path: |
             port/gen
             port/analysis
-          key: ${{ runner.os }}-fnv-gog-native-v3-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
+          key: ${{ runner.os }}-fnv-gog-native-v4-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
 
       - name: Build GOG-compatible APK
         timeout-minutes: 30
