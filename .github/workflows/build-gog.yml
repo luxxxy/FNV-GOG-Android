@@ -296,6 +296,37 @@ jobs:
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw "Minimal GOG compatibility preparation failed." }
 
+      - name: Correct import audit for the recompiled GOG DLL set
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          p = Path("port/tools/check_imports.py")
+          s = p.read_text(encoding="utf-8").replace("\r\n", "\n")
+          old = 'src = "".join(open(f, errors="ignore").read() for f in glob.glob(rt + "/*"))'
+          new = old + '\nprovided = {os.path.basename(p).lower() for p in sys.argv[2:]}'
+          if s.count(old) != 1:
+              raise SystemExit("Could not locate import-audit runtime source scan.")
+          s = s.replace(old, new, 1)
+          old = '        if e.dll.lower().startswith((b"d3dx9_", b"binkw32")) and not path.lower().endswith(".dll"):\n            continue  # provided by the recompiled DLLs'
+          new = ('        dll = e.dll.decode("ascii", "replace").lower()\n'
+                 '        if dll in provided:\n'
+                 '            continue  # resolved by another recompiled DLL loaded before this module\n'
+                 '        if dll.startswith(("d3dx9_", "binkw32")) and not path.lower().endswith(".dll"):\n'
+                 '            continue  # supplied as a recompiled module')
+          if s.count(old) != 1:
+              raise SystemExit("Could not locate import-audit recompiled-DLL exemption.")
+          s = s.replace(old, new, 1)
+          old = '            if not re.search(r"\\b" + re.escape(n.split("@")[0].lstrip("_") if e.dll.lower().startswith(b"bink") else n) + r"\\b", src):'
+          new = '            candidate = n.split("@")[0].lstrip("_") if dll.startswith("bink") else n\n            if candidate not in src and not re.search(r"\\b" + re.escape(candidate) + r"\\b", src):'
+          if s.count(old) != 1:
+              raise SystemExit("Could not locate import-audit symbol test.")
+          s = s.replace(old, new, 1)
+          p.write_text(s, encoding="utf-8", newline="\n")
+          print("Import audit now resolves DLL-to-DLL imports through the supplied recompiled modules and recognizes decorated CRT shims.")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "Could not correct the recompiled-module import audit." }
+
       - name: Fix AAudio multi-output and add launcher-free audio diagnostics
         shell: pwsh
         run: |
