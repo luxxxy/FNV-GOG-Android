@@ -349,10 +349,9 @@ static void gog_get_networking(CPU *c) { RETC(gog_interface(14)); }
 static void gog_server_true(CPU *c) { RETC(1); }
 static void gog_server_false(CPU *c) { RETC(0); }
 static void gog_server_steam_id(CPU *c) {
-    M32(ARG(0)) = 1;
-    M32(ARG(0) + 4) = 0x01100001u;
-    /* The exported Steam API function is cdecl; caller owns stack cleanup. */
-    RETC(ARG(0));
+    /* SteamGameServer_GetSteamID returns uint64 in EDX:EAX (cdecl). */
+    c->r[2] = 0x01100001u;
+    RETC(1);
 }
 static void gog_noop(CPU *c) { RETC(0); }
 
