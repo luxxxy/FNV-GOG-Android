@@ -288,8 +288,11 @@ static SDL_AudioDevice *aaudio_GetCaptureDevice(void)
 }'''
     s = replace_function(s, "aaudio_DetectBrokenPlayState", detect, "replace broken-state detector")
 
-    if "audioDevice" in s:
-        raise SystemExit("Single-output AAudio pointer remains")
+    leftovers = [(i, line) for i, line in enumerate(s.splitlines(), 1) if "audioDevice" in line]
+    if leftovers:
+        for line_no, line in leftovers:
+            print(f"Remaining audioDevice reference at SDL_aaudio.c:{line_no}: {line}", flush=True)
+        raise SystemExit("Single-output AAudio pointer remains; see exact references above.")
     P.write_text(s, encoding="utf-8", newline="\n")
     print("Applied AAudio multi-output support for concurrent DirectSound/XAudio2.")
 
