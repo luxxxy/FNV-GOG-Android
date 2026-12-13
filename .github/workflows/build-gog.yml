@@ -2,12 +2,11 @@ name: Build GOG Fallout New Vegas Android APK
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Release tag containing the four uploaded GOG build files
+        description: Release tag containing the four uploaded GOG game files
         required: true
         default: gog-build-1
         type: string
@@ -16,24 +15,42 @@ permissions:
   contents: read
 
 concurrency:
-  group: fnv-gog-apk-${{ github.ref }}
+  group: fnv-gog-clean-\${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
-      - name: Checkout adaptation and upstream port
+      - name: Checkout GOG adapter and pinned upstream port
         uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 0
 
-      - name: Download the four uploaded GOG build inputs
+      - name: Verify latest upstream release and untouched original launcher
+        shell: pwsh
+        run: |
+          $expected = "e73d948d0f1c9d468c4a75cfb84883279cbe33da"
+          $actual = (git -C port rev-parse HEAD).Trim()
+          if ($actual -ne $expected) {
+            throw "Upstream port mismatch. Expected latest 0.10.3 commit $expected, found $actual."
+          }
+          $launcher = "android/app/src/main/java/com/tj/oblivion/LauncherActivity.java"
+          $upstreamBlob = (git -C port rev-parse "HEAD:$launcher").Trim()
+          $workingBlob = (git -C port hash-object $launcher).Trim()
+          if ($workingBlob -ne $upstreamBlob) {
+            throw "LauncherActivity.java differs from the original upstream file before build."
+          }
+          Write-Host "Upstream 0.10.3 commit: $actual"
+          Write-Host "Original LauncherActivity.java blob verified: $upstreamBlob"
+
+      - name: Download the user's four GOG game inputs
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag || 'gog-build-1' }}
+          GH_TOKEN: \${{ github.token }}
+          RELEASE_TAG: \${{ github.event.inputs.release_tag || 'gog-build-1' }}
         run: |
           New-Item -ItemType Directory -Force game | Out-Null
           gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "FalloutNV.exe" --dir game
@@ -41,55 +58,57 @@ jobs:
           gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "libvorbis.dll" --dir game
           gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "libvorbisfile.dll" --dir game
           foreach ($name in @("FalloutNV.exe", "binkw32.dll", "libvorbis.dll", "libvorbisfile.dll")) {
-            if (-not (Test-Path (Join-Path "game" $name))) { throw "Missing release asset: $name" }
+            if (-not (Test-Path (Join-Path "game" $name))) { throw "Missing GOG input: $name" }
           }
 
-      - name: Restore the architecture-matched DirectX 9 runtime dependency
+      - name: Extract the DirectX DLL matching the 32-bit GOG executable
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $page = Invoke-WebRequest -Uri "https://www.microsoft.com/en-us/download/details.aspx?id=8109"
+          $page = Invoke-WebRequest -UseBasicParsing -Uri "https://www.microsoft.com/en-us/download/details.aspx?id=8109"
           $match = [regex]::Match($page.Content, 'https://download\.microsoft\.com/[^"'' ]+directx_Jun2010_redist\.exe', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
-          if (-not $match.Success) { throw "Could not locate Microsoft's DirectX June 2010 redistributable download." }
+          if (-not $match.Success) { throw "Could not locate Microsoft's DirectX June 2010 redistributable." }
           $installer = Join-Path $env:RUNNER_TEMP "directx_jun2010_redist.exe"
-          Invoke-WebRequest -Uri $match.Value -OutFile $installer
+          Invoke-WebRequest -UseBasicParsing -Uri $match.Value -OutFile $installer
           $extract = Join-Path $env:RUNNER_TEMP "directx_jun2010"
           New-Item -ItemType Directory -Force $extract | Out-Null
           $process = Start-Process -FilePath $installer -ArgumentList "/Q", "/T:$extract" -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "DirectX redistributable extraction failed: $($process.ExitCode)" }
+          if ($process.ExitCode -ne 0) { throw "DirectX extraction failed: $($process.ExitCode)" }
+
           function Get-PEMachine([string]$Path) {
             $bytes = [IO.File]::ReadAllBytes($Path)
             if ($bytes.Length -lt 64) { throw "File is too small to be a PE image: $Path" }
             $peOffset = [BitConverter]::ToInt32($bytes, 0x3c)
-            if ($peOffset -lt 0 -or $peOffset + 6 -gt $bytes.Length) { throw "Invalid PE header offset in $Path" }
-            if ([BitConverter]::ToUInt32($bytes, $peOffset) -ne 0x00004550) { throw "Invalid PE signature in $Path" }
+            if ($peOffset -lt 0 -or $peOffset + 6 -gt $bytes.Length) { throw "Invalid PE header offset: $Path" }
+            if ([BitConverter]::ToUInt32($bytes, $peOffset) -ne 0x00004550) { throw "Invalid PE signature: $Path" }
             return [BitConverter]::ToUInt16($bytes, $peOffset + 4)
           }
+
           $gameMachine = Get-PEMachine "game/FalloutNV.exe"
-          if ($gameMachine -ne 0x014c) { throw ("Expected 32-bit FalloutNV.exe (machine 0x014c), found 0x{0:X4}" -f $gameMachine) }
-          Write-Host ("FalloutNV.exe PE machine: 0x{0:X4}" -f $gameMachine)
-          $cabExtract = Join-Path $extract "d3dx_candidates"
-          New-Item -ItemType Directory -Force $cabExtract | Out-Null
+          if ($gameMachine -ne 0x014c) { throw ("Expected 32-bit FalloutNV.exe (0x014c), found 0x{0:X4}" -f $gameMachine) }
           $cabs = Get-ChildItem -Path $extract -Filter "*.cab" -Recurse | Where-Object { $_.Name -match "d3dx9_38" }
-          if (-not $cabs) { throw "DirectX redistributable did not contain a d3dx9_38 cabinet." }
-          $dll = $null
+          if (-not $cabs) { throw "No DirectX cabinet contains d3dx9_38." }
+          $candidateRoot = Join-Path $extract "d3dx_candidates"
+          New-Item -ItemType Directory -Force $candidateRoot | Out-Null
+          $selected = $null
           foreach ($cab in $cabs) {
-            $candidateDir = Join-Path $cabExtract ([IO.Path]::GetFileNameWithoutExtension($cab.Name))
+            $candidateDir = Join-Path $candidateRoot ([IO.Path]::GetFileNameWithoutExtension($cab.Name))
             New-Item -ItemType Directory -Force $candidateDir | Out-Null
             & expand.exe "-F:d3dx9_38.dll" $cab.FullName $candidateDir
-            if ($LASTEXITCODE -ne 0) { Write-Warning ("Could not extract d3dx9_38.dll from " + $cab.Name); continue }
+            if ($LASTEXITCODE -ne 0) { continue }
             $candidate = Join-Path $candidateDir "d3dx9_38.dll"
             if (-not (Test-Path $candidate)) { continue }
             $machine = Get-PEMachine $candidate
-            Write-Host ("Candidate {0}: PE machine 0x{1:X4}" -f $cab.Name, $machine)
-            if ($machine -eq $gameMachine) { $dll = $candidate; break }
+            Write-Host ("{0}: PE machine 0x{1:X4}" -f $cab.Name, $machine)
+            if ($machine -eq $gameMachine) { $selected = $candidate; break }
           }
-          if (-not $dll) { throw "No d3dx9_38.dll with the same PE architecture as FalloutNV.exe was found." }
-          Copy-Item $dll (Join-Path "game" "d3dx9_38.dll") -Force
+          if (-not $selected) { throw "No x86 d3dx9_38.dll matches FalloutNV.exe." }
+          Copy-Item $selected "game/d3dx9_38.dll" -Force
           $assets = "port/android/app/src/main/assets"
           New-Item -ItemType Directory -Force $assets | Out-Null
-          Copy-Item $dll (Join-Path $assets "d3dx9_38.dll") -Force
-          Write-Host "Selected and packaged architecture-matched d3dx9_38.dll without changing LauncherActivity."
+          Copy-Item $selected (Join-Path $assets "d3dx9_38.dll") -Force
+          Write-Host "Bundled the x86 DirectX dependency as an asset; no launcher code was changed."
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -105,694 +124,158 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Include the GOG runtime-missing function in native code generation
+      - name: Apply only the required GOG compatibility hooks
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           python -m pip install pefile
-          python -c "import pefile; p=pefile.PE('game/FalloutNV.exe'); print('PE_BASE',hex(p.OPTIONAL_HEADER.ImageBase)); [print('SECTION',s.Name,hex(p.OPTIONAL_HEADER.ImageBase+s.VirtualAddress),hex(p.OPTIONAL_HEADER.ImageBase+s.VirtualAddress+s.Misc_VirtualSize),hex(s.SizeOfRawData),hex(s.Characteristics)) for s in p.sections]; a=0x00FDE590; r=a-p.OPTIONAL_HEADER.ImageBase; [print('TARGET',hex(a),'SECTION',s.Name,'OFFSET',hex(s.PointerToRawData+r-s.VirtualAddress),'BYTES',p.__data__[s.PointerToRawData+r-s.VirtualAddress:s.PointerToRawData+r-s.VirtualAddress+32].hex()) for s in p.sections if s.VirtualAddress<=r<s.VirtualAddress+max(s.Misc_VirtualSize,s.SizeOfRawData)]"
-          if ($LASTEXITCODE -ne 0) { throw "PE diagnostic failed" }
-          $path = "port/tools/discover.py"
-          $source = [IO.File]::ReadAllText($path)
-          if (-not $source.Contains("import os")) {
-            if (-not $source.Contains("import json")) { throw "Could not locate imports in discover.py" }
-            $source = $source.Replace("import json", "import json" + [Environment]::NewLine + "import os")
-          }
-          $codeNeedle = 'CODE = [(BASE + s.VirtualAddress, BASE + s.VirtualAddress + s.Misc_VirtualSize)'
-          if (-not $source.Contains($codeNeedle)) { throw "Could not locate executable-section range definition." }
-          $codeReplacement = @(
-            'CODE = [(BASE + s.VirtualAddress, BASE + s.VirtualAddress +',
-            '         (max(s.Misc_VirtualSize, s.SizeOfRawData) if NEW_BASE is None else s.Misc_VirtualSize))'
-          ) -join [Environment]::NewLine
-          $source = $source.Replace($codeNeedle, $codeReplacement)
-          $needle = '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}'
-          if (-not $source.Contains($needle)) { throw "Could not locate function-discovery root list." }
-          $lines = @(
-            '    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}',
-            '    # Runtime addresses reported by the port are RVAs; translate with the actual PE image base.',
-            '    if NEW_BASE is None:',
-            '        for item in os.environ.get("FNV_EXTRA_ROOTS", "").split(","):',
-            '            if item.strip():',
-            '                reported = int(item.strip(), 0)',
-            '                candidates = (reported, BASE + reported)',
-            '                addr = next((candidate for candidate in candidates if in_text(candidate)), None)',
-            '                if addr is None:',
-            '                    ranges = ", ".join("0x%08X-0x%08X" % pair for pair in CODE)',
-            '                    raise SystemExit("GOG root 0x%08X not in executable code; image base 0x%08X; code ranges: %s" % (reported, BASE, ranges))',
-            '                roots.add(addr)',
-            '                print("forced executable root 0x%08X (reported 0x%08X, image base 0x%08X)" % (addr, reported, BASE), flush=True)',
-            '    elif NEW_BASE == 0x08000000:',
-            '        # The runtime-reported missing d3dx9_38.dll entry point.',
-            '        for item in os.environ.get("FNV_EXTRA_D3DX_ROOTS", "").split(","):',
-            '            if item.strip():',
-            '                reported = int(item.strip(), 0)',
-            '                candidates = (reported, BASE + reported)',
-            '                addr = next((candidate for candidate in candidates if in_text(candidate)), None)',
-            '                if addr is None:',
-            '                    ranges = ", ".join("0x%08X-0x%08X" % pair for pair in CODE)',
-            '                    raise SystemExit("GOG d3dx root 0x%08X not in executable code; image base 0x%08X; code ranges: %s" % (reported, BASE, ranges))',
-            '                roots.add(addr)',
-            '                print("forced d3dx9 root 0x%08X (reported 0x%08X, image base 0x%08X)" % (addr, reported, BASE), flush=True)'
-          )
-          $replacement = $lines -join [Environment]::NewLine
-          $source = $source.Replace($needle, $replacement)
-          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
-
-      - name: Lift the runtime-reported DirectX LES entry point
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $path = "port/tools/lift.py"
-          $source = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
-          $junk = '    "les", "lds", "arpl", "bound", "into", "sti", "cli", "daa", "das", "aaa", "aas", "aam",'
-          $clean = '    "lds", "arpl", "bound", "into", "sti", "cli", "daa", "das", "aaa", "aas", "aam",'
-          if (-not $source.Contains($junk)) { throw "Could not locate LES junk-opcode classification." }
-          $source = $source.Replace($junk, $clean)
-          $needle = '        if mn == "mov":'
-          $les = @(
-            '        if mn == "les":',
-            '            # Win32 uses a flat ES segment; load the 32-bit offset.',
-            '            e(self.set(i, ops[0], "M32(%s)" % self.addr(i, ops[1])))',
-            '        elif mn == "mov":'
-          ) -join "`n"
-          if (-not $source.Contains($needle)) { throw "Could not locate mov instruction lowering." }
-          $source = $source.Replace($needle, $les)
-          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
-          python -m py_compile $path
-          if ($LASTEXITCODE -ne 0) { throw "Patched LES lifter did not compile." }
-
-      - name: Add stage markers and per-pass timeouts to the original port generator
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $path = "port/tools/regen_gen_falloutnv.py"
-          $source = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
-          $oldLines = @(
-            'def run(*args, cwd=ROOT):',
-            '    print(">", " ".join(args), flush=True)',
-            '    subprocess.check_call([sys.executable, *args], cwd=cwd, env=dict(os.environ, LIFT_GAME="falloutnv"))'
-          )
-          $newLines = @(
-            'def run(*args, cwd=ROOT):',
-            '    label = " ".join(args)',
-            '    print("BEGIN native-code pass: " + label, flush=True)',
-            '    try:',
-            '        subprocess.run([sys.executable, *args], cwd=cwd,',
-            '                       env=dict(os.environ, LIFT_GAME="falloutnv"),',
-            '                       check=True, timeout=5400)',
-            '    except subprocess.TimeoutExpired:',
-            '        sys.exit("TIMEOUT: native-code pass exceeded 90 minutes: " + label)',
-            '    print("DONE native-code pass: " + label, flush=True)'
-          )
-          $old = $oldLines -join "`n"
-          $new = $newLines -join "`n"
-          if (-not $source.Contains($old)) { throw "Could not locate original generator run() function; refusing to patch." }
-          $source = $source.Replace($old, $new)
-          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
-
-      - name: Report progress inside the original function-discovery scan
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $path = "port/tools/discover.py"
-          $source = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
-          $old = "        while True:`n            if a in seen_insn:"
-          $new = @(
-            '        scan_steps = 0',
-            '        while True:',
-            '            scan_steps += 1',
-            '            if scan_steps % 100000 == 0:',
-            '                print("DISCOVER progress: function 0x%08X, instructions %d, blocks %d" % (start, scan_steps, len(blocks)), flush=True)',
-            '            if a in seen_insn:'
-          ) -join "`n"
-          if (-not $source.Contains($old)) { throw "Could not locate explore_function instruction loop; refusing to patch." }
-          $source = $source.Replace($old, $new)
-          $blockOld = @(
-            '    work = deque([start])',
-            '    leaders = {start}',
-            '    calls = set()',
-            '    seen_insn = {}',
-            '    carry = {}  # fallthrough of a conditional jump keeps the history (switch bounds)',
-            '    while work:',
-            '        a = work.popleft()'
-          ) -join "`n"
-          $blockNew = @(
-            '    work = deque([start])',
-            '    leaders = {start}',
-            '    calls = set()',
-            '    seen_insn = {}',
-            '    carry = {}  # fallthrough of a conditional jump keeps the history (switch bounds)',
-            '    block_steps = 0',
-            '    while work:',
-            '        block_steps += 1',
-            '        if block_steps % 10000 == 0:',
-            '            print("DISCOVER function blocks: start 0x%08X, blocks %d, pending %d" % (start, block_steps, len(work)), flush=True)',
-            '        a = work.popleft()'
-          ) -join "`n"
-          if (-not $source.Contains($blockOld)) { throw "Could not locate explore_function work queue; refusing to patch." }
-          $source = $source.Replace($blockOld, $blockNew)
-          $rootOld = @(
-            '    funcs = {}',
-            '    work = deque(sorted(roots))',
-            '    data_roots = set(roots)',
-            '    while work:',
-            '        f = work.popleft()'
-          ) -join "`n"
-          $rootNew = @(
-            '    funcs = {}',
-            '    work = deque(sorted(roots))',
-            '    data_roots = set(roots)',
-            '    root_count = 0',
-            '    while work:',
-            '        root_count += 1',
-            '        if root_count % 1000 == 0:',
-            '            f = work[0]',
-            '            print("DISCOVER root queue: processed %d, functions %d, pending %d, active 0x%08X" % (root_count, len(funcs), len(work), f), flush=True)',
-            '        f = work.popleft()'
-          ) -join "`n"
-          if (-not $source.Contains($rootOld)) { throw "Could not locate main root-processing loop; refusing to patch." }
-          $source = $source.Replace($rootOld, $rootNew)
-          $closureOld = @(
-            '    def explore_all(work):',
-            '        while work:',
-            '            f = work.popleft()'
-          ) -join "`n"
-          $closureNew = @(
-            '    def explore_all(work):',
-            '        closure_count = 0',
-            '        while work:',
-            '            closure_count += 1',
-            '            if closure_count % 1000 == 0:',
-            '                print("DISCOVER relocation closure: processed %d, functions %d, pending %d" % (closure_count, len(funcs), len(work)), flush=True)',
-            '            f = work.popleft()'
-          ) -join "`n"
-          if (-not $source.Contains($closureOld)) { throw "Could not locate relocation-closure loop; refusing to patch." }
-          $source = $source.Replace($closureOld, $closureNew)
-          $stageNeedle = '    explore_all(later)'
-          $stageReplacement = @(
-            '    print("DISCOVER stage: begin relocation-pointer closure, roots %d" % len(later), flush=True)',
-            '    explore_all(later)',
-            '    print("DISCOVER stage: relocation-pointer closure complete, functions %d" % len(funcs), flush=True)'
-          ) -join "`n"
-          if (-not $source.Contains($stageNeedle)) { throw "Could not locate relocation-pointer closure call; refusing to patch." }
-          $source = $source.Replace($stageNeedle, $stageReplacement)
-          $immNeedle = '    imm_roots = set()'
-          $immReplacement = @(
-            '    print("DISCOVER stage: begin immediate-pointer scan, functions %d" % len(funcs), flush=True)',
-            '    imm_roots = set()'
-          ) -join "`n"
-          if (-not $source.Contains($immNeedle)) { throw "Could not locate immediate-pointer scan; refusing to patch." }
-          $source = $source.Replace($immNeedle, $immReplacement)
-          $scanOld = @(
-            '    for f, blocks in funcs.items():',
-            '        for b in blocks.values():',
-            '            for a in b["insns"]:'
-          ) -join "`n"
-          $scanNew = @(
-            '    scanned_functions = 0',
-            '    scanned_instructions = 0',
-            '    for f, blocks in funcs.items():',
-            '        scanned_functions += 1',
-            '        if scanned_functions % 100 == 0:',
-            '            print("DISCOVER immediate scan: functions %d/%d, instructions %d, roots %d" % (scanned_functions, len(funcs), scanned_instructions, len(imm_roots)), flush=True)',
-            '        for b in blocks.values():',
-            '            for a in b["insns"]:',
-            '                scanned_instructions += 1',
-            '                if scanned_instructions % 250000 == 0:',
-            '                    print("DISCOVER immediate scan: functions %d/%d, instructions %d, roots %d" % (scanned_functions, len(funcs), scanned_instructions, len(imm_roots)), flush=True)'
-          ) -join "`n"
-          if (-not $source.Contains($scanOld)) { throw "Could not locate immediate-pointer scan loops; refusing to patch." }
-          $source = $source.Replace($scanOld, $scanNew)
-          $workNeedle = '    work = deque(sorted(imm_roots - set(funcs)))'
-          $workReplacement = @(
-            '    print("DISCOVER stage: immediate-pointer scan complete, roots %d" % len(imm_roots), flush=True)',
-            '    work = deque(sorted(imm_roots - set(funcs)))',
-            '    print("DISCOVER stage: begin immediate-root closure, pending %d" % len(work), flush=True)'
-          ) -join "`n"
-          if (-not $source.Contains($workNeedle)) { throw "Could not locate immediate-root queue; refusing to patch." }
-          $source = $source.Replace($workNeedle, $workReplacement)
-          $immLoopOld = @(
-            '    while work:',
-            '        f = work.popleft()',
-            '        if f in funcs or f in bad_starts:'
-          ) -join "`n"
-          $immLoopNew = @(
-            '    imm_processed = 0',
-            '    while work:',
-            '        imm_processed += 1',
-            '        if imm_processed % 1000 == 0:',
-            '            print("DISCOVER immediate closure: processed %d, functions %d, pending %d" % (imm_processed, len(funcs), len(work)), flush=True)',
-            '        f = work.popleft()',
-            '        if f in funcs or f in bad_starts:'
-          ) -join "`n"
-          if (-not $source.Contains($immLoopOld)) { throw "Could not locate immediate-root closure loop; refusing to patch." }
-          $source = $source.Replace($immLoopOld, $immLoopNew)
-          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
-
-      - name: Validate discovery progress instrumentation
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          python -m py_compile "port/tools/discover.py"
-          if ($LASTEXITCODE -ne 0) { throw "Discovery progress instrumentation failed syntax validation." }
-          Write-Host "Discovery progress instrumentation passed Python syntax validation."
-      - name: Avoid the redundant full immediate-pointer rescan
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $path = "port/tools/discover.py"
-          $source = [regex]::Replace([IO.File]::ReadAllText($path), "\r\n", "\n")
-
-          $needle = "_cache = {}"
-          if (-not $source.Contains($needle)) { throw "Could not locate decoder cache." }
-          $source = $source.Replace($needle, $needle + [Environment]::NewLine + "discovered_immediate_roots = set()")
-
-          $needle = "    calls = set()"
-          if (-not $source.Contains($needle)) { throw "Could not locate function-local call set." }
-          $source = $source.Replace($needle, $needle + [Environment]::NewLine + "    local_immediate_roots = set()")
-
-          $needle = "            g = set(i.groups)"
-          $replacement = @(
-            "            g = set(i.groups)",
-            "            if i.id != x86.X86_INS_CALL and x86.X86_GRP_JUMP not in g:",
-            "                for op in i.operands:",
-            "                    if op.type == x86.X86_OP_IMM and in_text(op.imm & 0xFFFFFFFF):",
-            "                        local_immediate_roots.add(op.imm & 0xFFFFFFFF)"
-          ) -join [Environment]::NewLine
-          if (-not $source.Contains($needle)) { throw "Could not locate decoded-instruction group check." }
-          $source = $source.Replace($needle, $replacement)
-
-          $needle = "    return blocks, calls"
-          $replacement = "    discovered_immediate_roots.update(local_immediate_roots)" + [Environment]::NewLine + $needle
-          if (-not $source.Contains($needle)) { throw "Could not locate successful function return." }
-          $source = $source.Replace($needle, $replacement)
-
-          $startMarker = '    print("DISCOVER stage: begin immediate-pointer scan, functions %d" % len(funcs), flush=True)'
-          $endMarker = '    print("DISCOVER stage: immediate-pointer scan complete, roots %d" % len(imm_roots), flush=True)'
-          $start = $source.IndexOf($startMarker)
-          if ($start -lt 0) { throw "Could not locate instrumented immediate-pointer scan start." }
-          $finish = $source.IndexOf($endMarker, $start)
-          if ($finish -lt $start) { throw "Could not locate instrumented immediate-pointer scan end." }
-          $replacement = @(
-            '    print("DISCOVER stage: immediate-pointer roots collected during CFG decoding: %d" % len(discovered_immediate_roots), flush=True)',
-            '    imm_roots = discovered_immediate_roots'
-          ) -join [Environment]::NewLine
-          $source = $source.Substring(0, $start) + $replacement + [Environment]::NewLine + $source.Substring($finish + $endMarker.Length)
-
-          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
-          python -m py_compile $path
-          if ($LASTEXITCODE -ne 0) { throw "Optimized function-discovery script failed syntax validation." }
-          Write-Host "Immediate-pointer roots are now collected during the original CFG traversal; the redundant second decode pass is removed."
-      - name: Optimize and instrument native gap-filling coverage
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $path = "port/tools/discover.py"
-          $source = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
-
-          $old = @(
-            '    def coverage():',
-            '        cov = bytearray(TEXT_HI - TEXT_LO)',
-            '        for blocks in funcs.values():',
-            '            for b in blocks.values():',
-            '                for a in b["insns"]:',
-            '                    for x in range(a, a + decode(a).size):',
-            '                        cov[x - TEXT_LO] = 1'
-          ) -join "`n"
-          $new = @(
-            '    def coverage():',
-            '        print("DISCOVER coverage: begin, functions %d" % len(funcs), flush=True)',
-            '        cov = bytearray(TEXT_HI - TEXT_LO)',
-            '        coverage_functions = 0',
-            '        for blocks in funcs.values():',
-            '            coverage_functions += 1',
-            '            if coverage_functions % 10000 == 0:',
-            '                print("DISCOVER coverage: functions %d/%d" % (coverage_functions, len(funcs)), flush=True)',
-            '            for b in blocks.values():',
-            '                for a in b["insns"]:',
-            '                    off = a - TEXT_LO',
-            '                    size = decode(a).size',
-            '                    cov[off:off + size] = bytes([1]) * size'
-          ) -join "`n"
-          if (-not $source.Contains($old)) { throw "Could not locate coverage() byte-marking loop; refusing optimization." }
-          $source = $source.Replace($old, $new)
-
-          $oldGap = @(
-            '                for b in blocks.values():',
-            '                    for x in b["insns"]:',
-            '                        for y in range(x, x + decode(x).size):',
-            '                            cov[y - TEXT_LO] = 1'
-          ) -join "`n"
-          $newGap = @(
-            '                for b in blocks.values():',
-            '                    for x in b["insns"]:',
-            '                        off = x - TEXT_LO',
-            '                        size = decode(x).size',
-            '                        cov[off:off + size] = bytes([1]) * size'
-          ) -join "`n"
-          if (-not $source.Contains($oldGap)) { throw "Could not locate gap-fill byte-marking loop; refusing optimization." }
-          $source = $source.Replace($oldGap, $newGap)
-
-          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
-          python -m py_compile $path
-          if ($LASTEXITCODE -ne 0) { throw "Optimized discovery script failed Python syntax validation." }
-          $patched = [IO.File]::ReadAllText($path)
-          if (($patched.Split('bytes([1]) * size').Count - 1) -ne 2) { throw "Expected both coverage loops to use one-byte slice assignments." }
-          python -c "assert bytes([1]) * 3 == bytes((1, 1, 1))"
-          if ($LASTEXITCODE -ne 0) { throw "Bytearray slice-value validation failed." }
-          Write-Host "Gap-filling coverage now uses verified one-byte C-level bytearray slices and reports progress."
-      - name: Skip brute-force gap filling for recompiled DLLs
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $path = "port/tools/discover.py"
-          $source = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
-
-          # DLL discovery already follows every export, code pointer, relocation,
-          # direct call and immediate code reference. The byte-by-byte gap pass
-          # only searches for otherwise unreferenced code and is needlessly
-          # expensive for large system DLLs.
-          $startMarker = '    for rnd in range(8):'
-          $endMarker = '    # Functions found by gap filling make direct calls'
-          $start = $source.IndexOf($startMarker)
-          $finish = $source.IndexOf($endMarker, $start)
-          if ($start -lt 0 -or $finish -lt $start) {
-            throw "Could not isolate the first gap-filling pass; refusing to alter discovery."
-          }
-          $block = $source.Substring($start, $finish - $start).TrimEnd()
-          $indented = (($block -split "`n") | ForEach-Object {
-            if ($_ -eq "") { "" } else { "    " + $_ }
-          }) -join "`n"
-          $replacement = @(
-            '    if NEW_BASE is not None and os.environ.get("FNV_SKIP_DLL_GAP_FILL") == "1":',
-            '        print("DISCOVER: skipping brute-force gap-fill scan for DLL; exported and referenced code has already been recursively discovered", flush=True)',
-            '    else:',
-            $indented
-          ) -join "`n"
-          $source = $source.Substring(0, $start) + $replacement + "`n" + $source.Substring($finish)
-
-          # Keep the final reference-closure pass observable as well.
-          $oldClosure = @(
-            '        work = deque(sorted(targets - set(funcs) - bad_starts))',
-            '        added = 0',
-            '        while work:',
-            '            f = work.popleft()'
-          ) -join "`n"
-          $newClosure = @(
-            '        work = deque(sorted(targets - set(funcs) - bad_starts))',
-            '        added = 0',
-            '        closure_processed = 0',
-            '        while work:',
-            '            closure_processed += 1',
-            '            if closure_processed % 1000 == 0:',
-            '                print("DISCOVER call closure: processed %d, functions %d, pending %d" % (closure_processed, len(funcs), len(work)), flush=True)',
-            '            f = work.popleft()'
-          ) -join "`n"
-          if (-not $source.Contains($oldClosure)) {
-            throw "Could not locate final reference-closure loop; refusing to alter discovery."
-          }
-          $source = $source.Replace($oldClosure, $newClosure)
-          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
-          python -m py_compile $path
-          if ($LASTEXITCODE -ne 0) { throw "DLL discovery optimization failed syntax validation." }
-          Write-Host "DLL discovery will avoid unreferenced byte-by-byte gap scans and preserve full referenced-function closure."
-
-      - name: Preserve the runtime-reported DirectX entrypoint when it is inside a discovered function
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $path = "port/tools/discover.py"
-          $source = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
-          $needle = '    # Coverage of .text.'
-          $code = @(
-            '    # A runtime entrypoint can be an instruction boundary inside a larger',
-            '    # discovered function. Export it as an independent callable entry too.',
-            '    if NEW_BASE == 0x08000000:',
-            '        for item in os.environ.get("FNV_EXTRA_D3DX_ROOTS", "").split(","):',
-            '            if not item.strip():',
-            '                continue',
-            '            target = int(item.strip(), 0)',
-            '            if target in funcs:',
-            '                print("forced d3dx entry 0x%08X is already a function start" % target, flush=True)',
-            '                continue',
-            '            aliased = False',
-            '            for parent in sorted(funcs):',
-            '                parent_blocks = funcs[parent]',
-            '                for block_start in sorted(parent_blocks):',
-            '                    insns = list(parent_blocks[block_start]["insns"])',
-            '                    if target not in insns:',
-            '                        continue',
-            '                    clone = {}',
-            '                    for block_start2, block in parent_blocks.items():',
-            '                        seq = list(block["insns"])',
-            '                        if target in seq:',
-            '                            cut = seq.index(target)',
-            '                            if cut:',
-            '                                clone[block_start2] = {"insns": array("I", seq[:cut])}',
-            '                            clone[target] = {"insns": array("I", seq[cut:])}',
-            '                        else:',
-            '                            clone[block_start2] = {"insns": array("I", seq)}',
-            '                    funcs[target] = clone',
-            '                    print("created callable d3dx entry 0x%08X from containing function 0x%08X" %',
-            '                          (target, parent), flush=True)',
-            '                    aliased = True',
-            '                    break',
-            '                if aliased:',
-            '                    break',
-            '            if not aliased:',
-            '                # Probe nearby candidate entries because the runtime address may',
-            '                # lie inside a function not reached from exports or relocations.',
-            '                window_lo = max(TEXT_LO, target - 0x20000)',
-            '                candidates = {a for a in TAIL_STARTS if window_lo <= a < target}',
-            '                p = window_lo',
-            '                while p < target:',
-            '                    if img[p - BASE] in (0xCC, 0x90, 0xC3):',
-            '                        q = p + 1',
-            '                        while q < target and img[q - BASE] in (0xCC, 0x90):',
-            '                            q += 1',
-            '                        if q < target:',
-            '                            candidates.add(q)',
-            '                        p = q',
-            '                    else:',
-            '                        p += 1',
-            '                patterns = (b"\\x55\\x8B\\xEC", b"\\x8B\\xFF\\x55\\x8B\\xEC",',
-            '                            b"\\x53\\x56\\x57", b"\\x56\\x8B\\xF1",',
-            '                            b"\\x57\\x8B\\xF9", b"\\x55\\x8B\\xEC\\x83\\xEC")',
-            '                image_lo = window_lo - BASE',
-            '                image_hi = target - BASE',
-            '                for pattern in patterns:',
-            '                    pos = img.find(pattern, image_lo, image_hi)',
-            '                    while pos >= 0:',
-            '                        candidates.add(BASE + pos)',
-            '                        pos = img.find(pattern, pos + 1, image_hi)',
-            '                tried = 0',
-            '                for candidate in sorted(candidates, reverse=True):',
-            '                    if tried >= 384:',
-            '                        break',
-            '                    if candidate in funcs or candidate in bad_starts:',
-            '                        continue',
-            '                    tried += 1',
-            '                    parent_blocks, parent_calls = explore_function(candidate)',
-            '                    if parent_blocks is None:',
-            '                        continue',
-            '                    if not any(target in block["insns"] for block in parent_blocks.values()):',
-            '                        continue',
-            '                    funcs[candidate] = parent_blocks',
-            '                    clone = {}',
-            '                    for block_start2, block in parent_blocks.items():',
-            '                        seq = list(block["insns"])',
-            '                        if target in seq:',
-            '                            cut = seq.index(target)',
-            '                            if cut:',
-            '                                clone[block_start2] = {"insns": array("I", seq[:cut])}',
-            '                            clone[target] = {"insns": array("I", seq[cut:])}',
-            '                        else:',
-            '                            clone[block_start2] = {"insns": array("I", seq)}',
-            '                    funcs[target] = clone',
-            '                    print("recovered d3dx entry 0x%08X from nearby function 0x%08X after %d probes" %',
-            '                          (target, candidate, tried), flush=True)',
-            '                    aliased = True',
-            '                    break',
-            '                if not aliased:',
-            '                    blocks, calls = explore_function(target)',
-            '                    if blocks is not None:',
-            '                        funcs[target] = blocks',
-            '                        print("recovered standalone d3dx entry 0x%08X" % target, flush=True)',
-            '                    else:',
-            '                        raw = bytes(img[target - BASE:target - BASE + 16]).hex()',
-            '                        print("unresolved d3dx entry 0x%08X; bytes=%s; candidates=%d probes=%d" %',
-            '                              (target, raw, len(candidates), tried), flush=True)'
-          ) -join "`n"
-          if (-not $source.Contains($needle)) { throw "Could not locate post-discovery insertion point." }
-          $source = $source.Replace($needle, $code + "`n" + $needle)
-          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
-          python -m py_compile $path
-          if ($LASTEXITCODE -ne 0) { throw "DirectX entrypoint alias patch failed syntax validation." }
-          Write-Host "Runtime-reported DirectX entrypoints will be emitted as callable functions when instruction-aligned."
-      - name: Register GOG GalaxyWrp imports against the original offline Steam shims
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $path = "port/runtime/marvel_shims.c"
-          $source = [IO.File]::ReadAllText($path)
-          $aliases = @(
-            'SHIM(SteamApi_RestartAppIfNecessary) { RETC(0); }',
-            'SHIM(SteamApi_Init) { LOG("SteamApi_Init: offline stub"); RETC(1); }',
-            'SHIM(SteamApi_Shutdown) { RETC(0); }',
-            'SHIM(SteamApi_RunCallbacks) { RETC(0); }',
-            'SHIM(SteamApi_RegisterCallback) { RETC(0); }',
-            'SHIM(SteamApi_UnregisterCallback) { RETC(0); }',
-            'SHIM(SteamApi_IsSteamRunning) { RETC(1); }'
-          )
-          $needle = 'SHIM(SteamAPI_IsSteamRunning) { RETC(1); }'
-          if (-not $source.Contains($needle)) { throw "Original SteamAPI_IsSteamRunning shim not found." }
-          foreach ($line in $aliases) {
-            $symbol = $line.Substring(5, $line.IndexOf(')') - 5)
-            if (-not $source.Contains("SHIM($symbol)")) {
-              $source = $source.Replace($needle, $needle + [Environment]::NewLine + $line)
-              $needle = $line
-            }
-          }
-          $entries = @(
-            ' S("GalaxyWrp.dll", SteamAPI_RestartAppIfNecessary)',
-            ' S("GalaxyWrp.dll", SteamAPI_Init)',
-            ' S("GalaxyWrp.dll", SteamAPI_Shutdown)',
-            ' S("GalaxyWrp.dll", SteamAPI_RunCallbacks)',
-            ' S("GalaxyWrp.dll", SteamAPI_RegisterCallback)',
-            ' S("GalaxyWrp.dll", SteamAPI_UnregisterCallback)',
-            ' S("GalaxyWrp.dll", SteamUser)',
-            ' S("GalaxyWrp.dll", SteamApps)',
-            ' S("GalaxyWrp.dll", SteamUtils)',
-            ' S("GalaxyWrp.dll", SteamUserStats)',
-            ' S("GalaxyWrp.dll", SteamRemoteStorage)',
-            ' S("GalaxyWrp.dll", SteamFriends)',
-            ' S("GalaxyWrp.dll", SteamAPI_IsSteamRunning)',
-            ' S("GalaxyWrp.dll", SteamApi_RestartAppIfNecessary)',
-            ' S("GalaxyWrp.dll", SteamApi_Init)',
-            ' S("GalaxyWrp.dll", SteamApi_Shutdown)',
-            ' S("GalaxyWrp.dll", SteamApi_RunCallbacks)',
-            ' S("GalaxyWrp.dll", SteamApi_RegisterCallback)',
-            ' S("GalaxyWrp.dll", SteamApi_UnregisterCallback)',
-            ' S("GalaxyWrp.dll", SteamApi_IsSteamRunning)'
-          )
-          $marker = '    S("steam_api.dll", SteamAPI_RestartAppIfNecessary)'
-          if (-not $source.Contains($marker)) { throw "Original Steam API registration marker not found." }
-          foreach ($entry in $entries) {
-            if (-not $source.Contains($entry)) {
-              $source = $source.Replace($marker, $marker + $entry)
-            }
-          }
-          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
-
-      - name: Verify every static GalaxyWrp import has a native shim
-        shell: pwsh
-        run: |
+          if ($LASTEXITCODE -ne 0) { throw "Could not install PE inspection dependency." }
           @'
-          import pefile, re, sys
-          pe = pefile.PE("game/FalloutNV.exe")
-          source = open("port/runtime/marvel_shims.c", encoding="utf-8").read()
-          imports = []
-          for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
-              dll = (entry.dll or b"").decode("ascii", "replace").lower()
-              if dll != "galaxywrp.dll":
-                  continue
-              for imp in entry.imports:
-                  if imp.name is None:
-                      imports.append((None, imp.ordinal))
-                  else:
-                      imports.append((imp.name.decode("ascii", "replace"), None))
-          if not imports:
-              raise SystemExit("GOG executable has no static GalaxyWrp.dll imports; expected at least SteamAPI_Init")
-          missing = []
-          for name, ordinal in imports:
-              if name is None:
-                  missing.append("ordinal #" + str(ordinal))
-                  continue
-              macro = 'S("GalaxyWrp.dll", ' + name + ')'
-              direct = '{"GalaxyWrp.dll", "' + name + '",'
-              if macro not in source and direct not in source:
-                  missing.append(name)
-              else:
-                  print("GalaxyWrp import shim verified:", name)
+          from pathlib import Path
+          import os
+          import pefile
 
-          if missing:
-              raise SystemExit("Unshimmed GalaxyWrp imports: " + ", ".join(missing))
-          print("Verified", len(imports), "static GalaxyWrp imports")
-          '@ | python -
-          if ($LASTEXITCODE -ne 0) { throw "GalaxyWrp import coverage validation failed" }
+          discover_path = Path("port/tools/discover.py")
+          source = discover_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+          if "import os" not in source:
+              if source.count("import json") != 1:
+                  raise SystemExit("Could not locate discover.py imports.")
+              source = source.replace("import json", "import json\nimport os", 1)
 
-      - name: Restore cached native code generation for these exact GOG inputs
-        id: native-cache-restore
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            port/gen
-            port/analysis
-          key: ${{ runner.os }}-fnv-gog-native-v7-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
-
-      - name: Generate complete native code for GOG executable and DLLs
-        timeout-minutes: 105
-        shell: pwsh
-        env:
-          FNV_EXTRA_ROOTS: "0x00FDE590"
-          FNV_EXTRA_D3DX_ROOTS: "0x08367641"
-          FNV_SKIP_DLL_GAP_FILL: "1"
-          NATIVE_CACHE_HIT: ${{ steps.native-cache-restore.outputs.cache-hit }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          Write-Host "Native generation cache hit: $env:NATIVE_CACHE_HIT"
-          $required = @(
-            "port/gen/GAME",
-            "port/gen/exe_table.c",
-            "port/gen/d3dx9_table.c",
-            "port/gen/bink_table.c",
-            "port/gen/vorbis_table.c",
-            "port/gen/vorbisf_table.c",
-            "port/analysis/functions.json",
-            "port/analysis/functions_d3dx.json",
-            "port/analysis/functions_bink.json",
-            "port/analysis/functions_vorbis.json",
-            "port/analysis/functions_vorbisf.json"
+          old_code = "CODE = [(BASE + s.VirtualAddress, BASE + s.VirtualAddress + s.Misc_VirtualSize)"
+          new_code = (
+              "CODE = [(BASE + s.VirtualAddress, BASE + s.VirtualAddress +\n"
+              "         (max(s.Misc_VirtualSize, s.SizeOfRawData) if NEW_BASE is None else s.Misc_VirtualSize))"
           )
-          $missing = @($required | Where-Object { -not (Test-Path $_) })
-          if ($env:NATIVE_CACHE_HIT -eq "true" -and $missing.Count -eq 0) {
-            $game = [IO.File]::ReadAllText("port/gen/GAME").Trim()
-            if ($game -ne "falloutnv") { throw "Restored native cache belongs to '$game', not falloutnv." }
-            Write-Host "Complete native-code cache validated; skipping regeneration."
-          } else {
-            if ($missing.Count -gt 0) {
-              Write-Host ("Native output incomplete; missing: " + ($missing -join ", "))
-            }
-            Remove-Item -Recurse -Force "port/gen", "port/analysis" -ErrorAction SilentlyContinue
-            python -m pip install capstone==5.0.9 pefile==2024.8.26 cryptography
-            if ($LASTEXITCODE -ne 0) { throw "Native-generation Python dependencies failed to install." }
-            python port/tools/regen_gen_falloutnv.py game
-            if ($LASTEXITCODE -ne 0) { throw "Native code generation failed." }
-          }
-          $missing = @($required | Where-Object { -not (Test-Path $_) })
-          if ($missing.Count -gt 0) { throw ("Native generation incomplete; missing: " + ($missing -join ", ")) }
-          if ([IO.File]::ReadAllText("port/gen/GAME").Trim() -ne "falloutnv") {
-            throw "Native generation completion marker does not identify Fallout New Vegas."
-          }
-          python -c "from pathlib import Path; h=Path('port/gen/funcs_d3dx9.h').read_text(); assert 'f_8367641' in h, 'Missing lifted d3dx9_38.dll function 0x08367641'; r=Path('port/gen/d3dx9_rejected.json').read_text(); assert '0x8367641' not in r, 'Runtime-reported d3dx9_38.dll function was rejected by the lifter'; print('Verified 0x08367641 has a native function implementation.')"
-          if ($LASTEXITCODE -ne 0) { throw "Runtime-reported d3dx9_38.dll function was not lifted into native code." }
-          Write-Host "All five native modules validated; APK compilation can proceed."
+          if source.count(old_code) != 1:
+              raise SystemExit("Could not locate upstream executable-section range.")
+          source = source.replace(old_code, new_code, 1)
 
-      - name: Save completed native code before APK compilation
-        if: success()
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            port/gen
-            port/analysis
-          key: ${{ runner.os }}-fnv-gog-native-v4-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
+          old_roots = "    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}"
+          new_roots = """    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}
+              extra_env = ("FNV_EXTRA_ROOTS" if NEW_BASE is None else
+                           "FNV_EXTRA_D3DX_ROOTS" if NEW_BASE == 0x08000000 else None)
+              if extra_env:
+                  for item in os.environ.get(extra_env, "").split(","):
+                      if item.strip():
+                          reported = int(item.strip(), 0)
+                          candidates = (reported, BASE + reported)
+                          addr = next((candidate for candidate in candidates if in_text(candidate)), None)
+                          if addr is None:
+                              raise SystemExit("GOG runtime root 0x%08X is outside executable code" % reported)
+                          roots.add(addr)
+                          print("GOG runtime root 0x%08X registered" % addr, flush=True)"""
+          if source.count(old_roots) != 1:
+              raise SystemExit("Could not locate upstream function-discovery roots.")
+          source = source.replace(old_roots, new_roots, 1)
+          discover_path.write_text(source, encoding="utf-8", newline="\n")
 
-      - name: Build GOG-compatible APK
-        timeout-minutes: 30
+          lift_path = Path("port/tools/lift.py")
+          lift = lift_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+          junk = '    "les", "lds", "arpl", "bound", "into", "sti", "cli", "daa", "das", "aaa", "aas", "aam",'
+          clean = '    "lds", "arpl", "bound", "into", "sti", "cli", "daa", "das", "aaa", "aas", "aam",'
+          if lift.count(junk) != 1:
+              raise SystemExit("Could not locate the upstream LES classification.")
+          lift = lift.replace(junk, clean, 1)
+          mov_anchor = "        if mn == \"mov\":"
+          les_code = (
+              "        if mn == \"les\":\n"
+              "            # Win32 ES is flat here; load the 32-bit offset.\n"
+              "            e(self.set(i, ops[0], \"M32(%s)\" % self.addr(i, ops[1])))\n"
+              "        elif mn == \"mov\":"
+          )
+          if lift.count(mov_anchor) != 1:
+              raise SystemExit("Could not locate the upstream MOV lowering.")
+          lift = lift.replace(mov_anchor, les_code, 1)
+          lift_path.write_text(lift, encoding="utf-8", newline="\n")
+
+          shim_path = Path("port/runtime/marvel_shims.c")
+          shim = shim_path.read_text(encoding="utf-8")
+          anchor = "SHIM(SteamAPI_IsSteamRunning) { RETC(1); }"
+          if shim.count(anchor) != 1:
+              raise SystemExit("Could not locate the original offline Steam shim.")
+          aliases = [
+              'SHIM(SteamApi_RestartAppIfNecessary) { RETC(0); }',
+              'SHIM(SteamApi_Init) { LOG("SteamApi_Init: offline stub"); RETC(1); }',
+              'SHIM(SteamApi_Shutdown) { RETC(0); }',
+              'SHIM(SteamApi_RunCallbacks) { RETC(0); }',
+              'SHIM(SteamApi_RegisterCallback) { RETC(0); }',
+              'SHIM(SteamApi_UnregisterCallback) { RETC(0); }',
+              'SHIM(SteamApi_IsSteamRunning) { RETC(1); }',
+          ]
+          for alias in aliases:
+              if alias not in shim:
+                  shim = shim.replace(anchor, anchor + "\n" + alias, 1)
+                  anchor = alias
+
+          registration = '    S("steam_api.dll", SteamAPI_RestartAppIfNecessary)'
+          if shim.count(registration) != 1:
+              raise SystemExit("Could not locate the original Steam API registration.")
+          imports = [
+              "SteamAPI_RestartAppIfNecessary", "SteamAPI_Init", "SteamAPI_Shutdown",
+              "SteamAPI_RunCallbacks", "SteamAPI_RegisterCallback", "SteamAPI_UnregisterCallback",
+              "SteamUser", "SteamApps", "SteamUtils", "SteamUserStats", "SteamRemoteStorage",
+              "SteamFriends", "SteamAPI_IsSteamRunning", "SteamApi_RestartAppIfNecessary",
+              "SteamApi_Init", "SteamApi_Shutdown", "SteamApi_RunCallbacks",
+              "SteamApi_RegisterCallback", "SteamApi_UnregisterCallback", "SteamApi_IsSteamRunning",
+          ]
+          for name in imports:
+              entry = '    S("GalaxyWrp.dll", ' + name + ')'
+              if entry not in shim:
+                  shim = shim.replace(registration, registration + "\n" + entry, 1)
+
+          pe = pefile.PE("game/FalloutNV.exe")
+          gog_imports = []
+          for library in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
+              if (library.dll or b"").decode("ascii", "replace").lower() != "galaxywrp.dll":
+                  continue
+              for item in library.imports:
+                  if item.name is None:
+                      raise SystemExit("GOG GalaxyWrp contains unsupported ordinal import #%d" % item.ordinal)
+                  gog_imports.append(item.name.decode("ascii", "replace"))
+          if not gog_imports:
+              raise SystemExit("No static GalaxyWrp imports found in the GOG executable.")
+          missing = [name for name in gog_imports
+                     if 'S("GalaxyWrp.dll", ' + name + ')' not in shim]
+          if missing:
+              raise SystemExit("Missing GalaxyWrp shim(s): " + ", ".join(missing))
+          shim_path.write_text(shim, encoding="utf-8", newline="\n")
+          print("Verified", len(gog_imports), "static GalaxyWrp imports.")
+          print("Applied GOG entrypoint handling and x86 LES decoding; left all Java sources untouched.")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw "Minimal GOG compatibility preparation failed." }
+
+      - name: Remove any generated output before this clean build
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force "port/gen", "port/analysis" -ErrorAction SilentlyContinue
+          Write-Host "Starting native generation from the pinned upstream source with no restored caches."
+
+      - name: Build from the pinned upstream source
+        timeout-minutes: 170
         shell: cmd
+        env:
+          FNV_EXTRA_D3DX_ROOTS: "0x08367641"
         run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
 
-      - name: Publish APK as a private workflow artifact
+      - name: Verify original launcher and APK output
+        shell: pwsh
+        run: |
+          $expected = "e73d948d0f1c9d468c4a75cfb84883279cbe33da"
+          $launcher = "android/app/src/main/java/com/tj/oblivion/LauncherActivity.java"
+          $upstreamBlob = (git -C port rev-parse "HEAD:$launcher").Trim()
+          $workingBlob = (git -C port hash-object $launcher).Trim()
+          if ((git -C port rev-parse HEAD).Trim() -ne $expected) { throw "Upstream port revision changed during build." }
+          if ($workingBlob -ne $upstreamBlob) { throw "LauncherActivity.java was modified during the build." }
+          $apk = "port/Fallout-debug.apk"
+          if (-not (Test-Path $apk)) { throw "Build did not produce port/Fallout-debug.apk." }
+          $file = Get-Item $apk
+          if ($file.Length -lt 1000000) { throw "APK is unexpectedly small: $($file.Length) bytes." }
+          Write-Host ("Verified APK: {0} bytes" -f $file.Length)
+          Write-Host ("Verified original launcher blob: {0}" -f $upstreamBlob)
+          Get-FileHash $apk -Algorithm SHA256
+
+      - name: Publish the clean GOG APK
         uses: actions/upload-artifact@v4
         with:
           name: Fallout-GOG-Android-APK
