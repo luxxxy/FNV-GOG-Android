@@ -248,8 +248,46 @@ jobs:
           if gradle.count(old_dlls) != 1:
               raise SystemExit("Could not uniquely locate the GOG folder DLL validation list.")
           gradle_path.write_text(gradle.replace(old_dlls, new_dlls, 1), encoding="utf-8", newline="\n")
-          print("GOG folder validation no longer requires d3dx9_38.dll beside the game; original launcher source remains untouched.")
-          print("Applied GOG entrypoint handling and x86 LES decoding; left all Java sources untouched.")
+          activity_path = Path("port/android/app/src/main/java/com/tj/oblivion/OblivionActivity.java")
+          activity = activity_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+          old_create = "    protected void onCreate(Bundle savedInstanceState) {\n        saveLastExit();"
+          new_create = "    protected void onCreate(Bundle savedInstanceState) {\n        installBundledD3dx();\n        saveLastExit();"
+          if activity.count(old_create) != 1:
+              raise SystemExit("Could not uniquely locate OblivionActivity.onCreate.")
+          activity = activity.replace(old_create, new_create, 1)
+          method_anchor = "    /* Why the previous run ended (crash, low memory kill, ...), kept in\n"
+          method = """    /* The original launcher stays byte-for-byte unchanged. Materialize the
+     * bundled x86 DirectX module before SDL starts, only when it is missing. */
+    private void installBundledD3dx() {
+        String game = getIntent().getStringExtra(\"game\");
+        if (game == null) return;
+        File target = new File(game, \"d3dx9_38.dll\");
+        if (target.isFile() && target.length() > 0) return;
+        File temp = new File(game, \"d3dx9_38.dll.tmp\");
+        try (java.io.InputStream in = getAssets().open(\"d3dx9_38.dll\");
+             java.io.OutputStream out = new java.io.FileOutputStream(temp)) {
+            byte[] buffer = new byte[65536];
+            for (int n; (n = in.read(buffer)) != -1;) out.write(buffer, 0, n);
+            out.flush();
+        } catch (Exception e) {
+            temp.delete();
+            android.util.Log.e(\"FalloutGOG\", \"Could not copy bundled d3dx9_38.dll\", e);
+            return;
+        }
+        if (target.exists() && !target.delete()) {
+            temp.delete();
+            android.util.Log.e(\"FalloutGOG\", \"Could not replace empty d3dx9_38.dll\");
+            return;
+        }
+        if (!temp.renameTo(target)) {
+            temp.delete();
+            android.util.Log.e(\"FalloutGOG\", \"Could not install d3dx9_38.dll in game folder\");
+        }
+    }
+
+    /* Why the previous run ended (crash, low memory kill, ...), kept in
+
+          print("Applied GOG entrypoint handling; preserved original LauncherActivity and added game-activity DLL staging.")
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw "Minimal GOG compatibility preparation failed." }
 
