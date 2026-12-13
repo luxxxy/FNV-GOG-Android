@@ -123,7 +123,7 @@ jobs:
             '                    ranges = ", ".join("0x%08X-0x%08X" % pair for pair in CODE)',
             '                    raise SystemExit("GOG root 0x%08X not in executable code; image base 0x%08X; code ranges: %s" % (reported, BASE, ranges))',
             '                roots.add(addr)',
-            '                print("forced executable root 0x%08X (reported 0x%08X, image base 0x%08X)" % (addr, reported, BASE), flush=True)'
+            '                print("forced executable root 0x%08X (reported 0x%08X, image base 0x%08X)" % (addr, reported, BASE), flush=True)',
             '    elif NEW_BASE == 0x08000000:',
             '        # The runtime-reported missing d3dx9_38.dll entry point.',
             '        for item in os.environ.get("FNV_EXTRA_D3DX_ROOTS", "").split(","):',
