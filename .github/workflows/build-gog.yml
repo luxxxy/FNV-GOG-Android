@@ -258,7 +258,7 @@ jobs:
           method_anchor = """    /* Why the previous run ended (crash, low memory kill, ...), kept in
                * files/last_exit.txt since log.txt is replaced on every launch. */
           """
-                    method = """    /* The original launcher stays byte-for-byte unchanged. Materialize the
+          method = """    /* The original launcher stays byte-for-byte unchanged. Materialize the
                * bundled x86 DirectX module before SDL starts, only when it is missing. */
               private void installBundledD3dx() {
                   String game = getIntent().getStringExtra("game");
