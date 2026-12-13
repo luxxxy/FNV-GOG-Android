@@ -97,41 +97,11 @@ if missing:
     raise SystemExit("Unshimmed GalaxyWrp imports: " + ", ".join(missing))
 print("Verified GalaxyWrp imports:", len(gog_imports), flush=True)
 
-# Bundle d3dx9_38.dll and install it automatically into a selected game folder.
+# Bundle the original DirectX DLL asset without modifying LauncherActivity.
 game_dll = ROOT / "game/d3dx9_38.dll"
 assets = ROOT / "port/android/app/src/main/assets"
 assets.mkdir(parents=True, exist_ok=True)
 shutil.copy2(game_dll, assets / game_dll.name)
-java = ROOT / "port/android/app/src/main/java/com/tj/oblivion/LauncherActivity.java"
-src = java.read_text(encoding="utf-8")
-method = """    /* The DirectX helper is supplied by this APK for GOG installs that omit it. */
-    private void installBundledDirectXDll(String path) {
-        if (path == null) return;
-        File dir = new File(path);
-        if (!dir.isDirectory() || findCi(dir, "d3dx9_38.dll") != null) return;
-        File target = new File(dir, "d3dx9_38.dll");
-        try (java.io.InputStream in = getAssets().open("d3dx9_38.dll");
-             FileOutputStream out = new FileOutputStream(target)) {
-            byte[] buffer = new byte[8192];
-            for (int n; (n = in.read(buffer)) != -1; ) out.write(buffer, 0, n);
-        } catch (Exception e) {
-            folderStatus.setText("Could not install bundled DirectX file: " + e.getMessage());
-        }
-    }
-
-"""
-if "private void installBundledDirectXDll(String path)" not in src:
-    anchor = "    private void refreshFolder() {"
-    if src.count(anchor) != 1:
-        raise SystemExit("Could not locate refreshFolder() in LauncherActivity")
-    src = src.replace(anchor, method + anchor, 1)
-call = "        installBundledDirectXDll(path);"
-if call not in src:
-    anchor = '        String path = prefs.getString("folder", null);'
-    if src.count(anchor) != 1:
-        raise SystemExit("Could not locate selected game folder in LauncherActivity")
-    src = src.replace(anchor, anchor + "\n" + call, 1)
-java.write_text(src, encoding="utf-8")
 # Preserve the same stage timeout and progress diagnostics as the GitHub Actions build.
 regen = ROOT / "port/tools/regen_gen_falloutnv.py"
 src = regen.read_text(encoding="utf-8").replace("\r\n", "\n")
