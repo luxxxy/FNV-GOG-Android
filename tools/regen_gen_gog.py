@@ -247,11 +247,11 @@ def main() -> None:
     lift_original = LIFT.read_bytes()
     try:
         DISCOVER.write_text(
-            prepare_discover(discover_original.decode("utf-8")),
+            prepare_discover(discover_original.decode("utf-8").replace("\r\n", "\n")),
             encoding="utf-8", newline="\n",
         )
         LIFT.write_text(
-            prepare_lift(lift_original.decode("utf-8")),
+            prepare_lift(lift_original.decode("utf-8").replace("\r\n", "\n")),
             encoding="utf-8", newline="\n",
         )
         subprocess.run(
