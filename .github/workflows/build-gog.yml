@@ -404,6 +404,62 @@ jobs:
           python -c "assert bytes([1]) * 3 == bytes((1, 1, 1))"
           if ($LASTEXITCODE -ne 0) { throw "Bytearray slice-value validation failed." }
           Write-Host "Gap-filling coverage now uses verified one-byte C-level bytearray slices and reports progress."
+      - name: Skip brute-force gap filling for recompiled DLLs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $path = "port/tools/discover.py"
+          $source = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
+
+          # DLL discovery already follows every export, code pointer, relocation,
+          # direct call and immediate code reference. The byte-by-byte gap pass
+          # only searches for otherwise unreferenced code and is needlessly
+          # expensive for large system DLLs.
+          $startMarker = '    for rnd in range(8):'
+          $endMarker = '    # Functions found by gap filling make direct calls and take addresses of their own;'
+          $start = $source.IndexOf($startMarker)
+          $finish = $source.IndexOf($endMarker, $start)
+          if ($start -lt 0 -or $finish -lt $start) {
+            throw "Could not isolate the first gap-filling pass; refusing to alter discovery."
+          }
+          $block = $source.Substring($start, $finish - $start).TrimEnd()
+          $indented = (($block -split "`n") | ForEach-Object {
+            if ($_ -eq "") { "" } else { "    " + $_ }
+          }) -join "`n"
+          $replacement = @(
+            '    if NEW_BASE is not None and os.environ.get("FNV_SKIP_DLL_GAP_FILL") == "1":',
+            '        print("DISCOVER: skipping brute-force gap-fill scan for DLL; exported and referenced code has already been recursively discovered", flush=True)',
+            '    else:',
+            $indented
+          ) -join "`n"
+          $source = $source.Substring(0, $start) + $replacement + "`n" + $source.Substring($finish)
+
+          # Keep the final reference-closure pass observable as well.
+          $oldClosure = @(
+            '        work = deque(sorted(targets - set(funcs) - bad_starts))',
+            '        added = 0',
+            '        while work:',
+            '            f = work.popleft()'
+          ) -join "`n"
+          $newClosure = @(
+            '        work = deque(sorted(targets - set(funcs) - bad_starts))',
+            '        added = 0',
+            '        closure_processed = 0',
+            '        while work:',
+            '            closure_processed += 1',
+            '            if closure_processed % 1000 == 0:',
+            '                print("DISCOVER call closure: processed %d, functions %d, pending %d" % (closure_processed, len(funcs), len(work)), flush=True)',
+            '            f = work.popleft()'
+          ) -join "`n"
+          if (-not $source.Contains($oldClosure)) {
+            throw "Could not locate final reference-closure loop; refusing to alter discovery."
+          }
+          $source = $source.Replace($oldClosure, $newClosure)
+          [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
+          python -m py_compile $path
+          if ($LASTEXITCODE -ne 0) { throw "DLL discovery optimization failed syntax validation." }
+          Write-Host "DLL discovery will avoid unreferenced byte-by-byte gap scans and preserve full referenced-function closure."
+
       - name: Register GOG GalaxyWrp imports against the original offline Steam shims
         shell: pwsh
         run: |
@@ -497,28 +553,58 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "GalaxyWrp import coverage validation failed" }
 
       - name: Restore cached native code generation for these exact GOG inputs
+        id: native-cache-restore
         uses: actions/cache/restore@v4
         with:
           path: |
             port/gen
             port/analysis
-          key: ${{ runner.os }}-fnv-gog-native-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
+          key: ${{ runner.os }}-fnv-gog-native-v2-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
 
       - name: Generate complete native code for GOG executable and DLLs
         timeout-minutes: 105
         shell: pwsh
         env:
           FNV_EXTRA_ROOTS: "0x00FDE590"
+          FNV_SKIP_DLL_GAP_FILL: "1"
+          NATIVE_CACHE_HIT: ${{ steps.native-cache-restore.outputs.cache-hit }}
         run: |
           $ErrorActionPreference = "Stop"
-          python -m pip install capstone==5.0.9 pefile==2024.8.26 cryptography
-          if ($LASTEXITCODE -ne 0) { throw "Native-generation Python dependencies failed to install." }
-          python port/tools/regen_gen_falloutnv.py game
-          if ($LASTEXITCODE -ne 0) { throw "Native code generation failed." }
-          if (-not (Test-Path "port/gen/GAME") -or -not (Test-Path "port/gen/exe_table.c")) {
-            throw "Native generation did not produce its completion marker and executable table."
+          Write-Host "Native generation cache hit: $env:NATIVE_CACHE_HIT"
+          $required = @(
+            "port/gen/GAME",
+            "port/gen/exe_table.c",
+            "port/gen/d3dx9_table.c",
+            "port/gen/bink_table.c",
+            "port/gen/vorbis_table.c",
+            "port/gen/vorbisf_table.c",
+            "port/analysis/functions.json",
+            "port/analysis/functions_d3dx.json",
+            "port/analysis/functions_bink.json",
+            "port/analysis/functions_vorbis.json",
+            "port/analysis/functions_vorbisf.json"
+          )
+          $missing = @($required | Where-Object { -not (Test-Path $_) })
+          if ($env:NATIVE_CACHE_HIT -eq "true" -and $missing.Count -eq 0) {
+            $game = [IO.File]::ReadAllText("port/gen/GAME").Trim()
+            if ($game -ne "falloutnv") { throw "Restored native cache belongs to '$game', not falloutnv." }
+            Write-Host "Complete native-code cache validated; skipping regeneration."
+          } else {
+            if ($missing.Count -gt 0) {
+              Write-Host ("Native output incomplete; missing: " + ($missing -join ", "))
+            }
+            Remove-Item -Recurse -Force "port/gen", "port/analysis" -ErrorAction SilentlyContinue
+            python -m pip install capstone==5.0.9 pefile==2024.8.26 cryptography
+            if ($LASTEXITCODE -ne 0) { throw "Native-generation Python dependencies failed to install." }
+            python port/tools/regen_gen_falloutnv.py game
+            if ($LASTEXITCODE -ne 0) { throw "Native code generation failed." }
           }
-          Write-Host "Native generation completed; APK compilation will run in the next step."
+          $missing = @($required | Where-Object { -not (Test-Path $_) })
+          if ($missing.Count -gt 0) { throw ("Native generation incomplete; missing: " + ($missing -join ", ")) }
+          if ([IO.File]::ReadAllText("port/gen/GAME").Trim() -ne "falloutnv") {
+            throw "Native generation completion marker does not identify Fallout New Vegas."
+          }
+          Write-Host "All five native modules validated; APK compilation can proceed."
 
       - name: Save completed native code before APK compilation
         if: success()
@@ -527,7 +613,7 @@ jobs:
           path: |
             port/gen
             port/analysis
-          key: ${{ runner.os }}-fnv-gog-native-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
+          key: ${{ runner.os }}-fnv-gog-native-v2-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
 
       - name: Build GOG-compatible APK
         timeout-minutes: 30
