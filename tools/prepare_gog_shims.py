@@ -64,7 +64,7 @@ def main() -> None:
     if missing:
         raise SystemExit("Dedicated GOG handlers missing for: " + ", ".join(missing))
     required_registry = {"RegOpenKeyExW", "RegQueryValueExW"}
-    missing_registry = sorted(required_registry & registry_imports)
+    missing_registry = required_registry & registry_imports
     source_registry = set(re.findall(
         r'\{"ADVAPI32\.dll",\s*"(RegOpenKeyExW|RegQueryValueExW)"\s*,',
         table_source
