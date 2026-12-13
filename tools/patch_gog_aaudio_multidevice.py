@@ -12,9 +12,11 @@ def once(s, old, new, what):
         raise SystemExit(f"{what}: expected one anchor, found {n}")
     return s.replace(old, new, 1)
 
-def replace_function(s, name, new, next_decl, what):
-    pattern = rf"(?:static )?(?:void|SDL_bool) {name}\([^)]*\)\n\{{.*?\n\}}\n\n(?={re.escape(next_decl)})"
-    out, n = re.subn(pattern, new + "\n\n", s, count=1, flags=re.S)
+def replace_function(s, name, new, what):
+    # Match the function's unindented closing brace; comments may separate
+    # neighbouring functions, so do not require the next declaration to follow.
+    pattern = rf"^(?:static )?(?:void|SDL_bool) {name}\([^)]*\)\n\{{.*?^\}}"
+    out, n = re.subn(pattern, new, s, count=1, flags=re.S | re.M)
     if n != 1:
         raise SystemExit(f"{what}: expected one function, found {n}")
     return out
@@ -160,8 +162,7 @@ static SDL_AudioDevice *aaudio_GetCaptureDevice(void)
     }
     this->hidden = NULL;
 }'''
-    s = replace_function(s, "aaudio_CloseDevice", close_new,
-                         "static Uint8 *aaudio_GetDeviceBuf", "replace close path")
+    s = replace_function(s, "aaudio_CloseDevice", close_new, "replace close path")
 
     s = once(s, "    ctx.AAudioStreamBuilder_setSampleRate(ctx.builder, device->spec.freq);\n",
              "    SDL_LockMutex(aaudioBuilderLock);\n"
@@ -227,8 +228,7 @@ static SDL_AudioDevice *aaudio_GetCaptureDevice(void)
         }
     }
 }'''
-    s = replace_function(s, "aaudio_PauseDevices", pause,
-                         "void aaudio_ResumeDevices", "replace pause path")
+    s = replace_function(s, "aaudio_PauseDevices", pause, "replace pause path")
 
     resume = r'''void aaudio_ResumeDevices(void)
 {
@@ -261,8 +261,7 @@ static SDL_AudioDevice *aaudio_GetCaptureDevice(void)
         SDL_UnlockMutex(capture->mixer_lock);
     }
 }'''
-    s = replace_function(s, "aaudio_ResumeDevices", resume,
-                         "SDL_bool aaudio_DetectBrokenPlayState", "replace resume path")
+    s = replace_function(s, "aaudio_ResumeDevices", resume, "replace resume path")
 
     detect = r'''SDL_bool aaudio_DetectBrokenPlayState(void)
 {
@@ -287,8 +286,7 @@ static SDL_AudioDevice *aaudio_GetCaptureDevice(void)
     }
     return SDL_FALSE;
 }'''
-    s = replace_function(s, "aaudio_DetectBrokenPlayState", detect,
-                         "#endif /* SDL_AUDIO_DRIVER_AAUDIO */", "replace broken-state detector")
+    s = replace_function(s, "aaudio_DetectBrokenPlayState", detect, "replace broken-state detector")
 
     if "audioDevice" in s:
         raise SystemExit("Single-output AAudio pointer remains")
