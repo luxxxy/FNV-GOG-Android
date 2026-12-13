@@ -66,6 +66,11 @@ jobs:
           $dll = Join-Path $cabExtract "d3dx9_38.dll"
           if (-not (Test-Path $dll)) { throw "d3dx9_38.dll was not found after cabinet extraction." }
           Copy-Item $dll (Join-Path "game" "d3dx9_38.dll") -Force
+          # Keep the original port's bundled DirectX asset; do not patch LauncherActivity.
+          $assets = "port/android/app/src/main/assets"
+          New-Item -ItemType Directory -Force $assets | Out-Null
+          Copy-Item $dll.FullName (Join-Path $assets "d3dx9_38.dll") -Force
+          Write-Host "Packaged d3dx9_38.dll as an APK asset without changing the launcher."
           Write-Host "Restored d3dx9_38.dll from Microsoft's DirectX June 2010 redistributable."
 
       - name: Set up Android SDK
@@ -119,6 +124,18 @@ jobs:
             '                    raise SystemExit("GOG root 0x%08X not in executable code; image base 0x%08X; code ranges: %s" % (reported, BASE, ranges))',
             '                roots.add(addr)',
             '                print("forced executable root 0x%08X (reported 0x%08X, image base 0x%08X)" % (addr, reported, BASE), flush=True)'
+            '    elif NEW_BASE == 0x08000000:',
+            '        # The runtime-reported missing d3dx9_38.dll entry point.',
+            '        for item in os.environ.get("FNV_EXTRA_D3DX_ROOTS", "").split(","):',
+            '            if item.strip():',
+            '                reported = int(item.strip(), 0)',
+            '                candidates = (reported, BASE + reported)',
+            '                addr = next((candidate for candidate in candidates if in_text(candidate)), None)',
+            '                if addr is None:',
+            '                    ranges = ", ".join("0x%08X-0x%08X" % pair for pair in CODE)',
+            '                    raise SystemExit("GOG d3dx root 0x%08X not in executable code; image base 0x%08X; code ranges: %s" % (reported, BASE, ranges))',
+            '                roots.add(addr)',
+            '                print("forced d3dx9 root 0x%08X (reported 0x%08X, image base 0x%08X)" % (addr, reported, BASE), flush=True)'
           )
           $replacement = $lines -join [Environment]::NewLine
           $source = $source.Replace($needle, $replacement)
@@ -559,13 +576,14 @@ jobs:
           path: |
             port/gen
             port/analysis
-          key: ${{ runner.os }}-fnv-gog-native-v2-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
+          key: ${{ runner.os }}-fnv-gog-native-v3-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
 
       - name: Generate complete native code for GOG executable and DLLs
         timeout-minutes: 105
         shell: pwsh
         env:
           FNV_EXTRA_ROOTS: "0x00FDE590"
+          FNV_EXTRA_D3DX_ROOTS: "0x08367641"
           FNV_SKIP_DLL_GAP_FILL: "1"
           NATIVE_CACHE_HIT: ${{ steps.native-cache-restore.outputs.cache-hit }}
         run: |
@@ -604,6 +622,8 @@ jobs:
           if ([IO.File]::ReadAllText("port/gen/GAME").Trim() -ne "falloutnv") {
             throw "Native generation completion marker does not identify Fallout New Vegas."
           }
+          python -c "import json; d=json.load(open('port/analysis/functions_d3dx.json')); addr='0x8367641'; assert addr in d['functions'], 'Missing runtime-reported d3dx9_38.dll function 0x08367641'; print('Verified d3dx9_38.dll function 0x08367641 is in native discovery output.')"
+          if ($LASTEXITCODE -ne 0) { throw "Runtime-reported d3dx9_38.dll function was not discovered." }
           Write-Host "All five native modules validated; APK compilation can proceed."
 
       - name: Save completed native code before APK compilation
@@ -613,7 +633,7 @@ jobs:
           path: |
             port/gen
             port/analysis
-          key: ${{ runner.os }}-fnv-gog-native-v2-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
+          key: ${{ runner.os }}-fnv-gog-native-v3-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
 
       - name: Build GOG-compatible APK
         timeout-minutes: 30
