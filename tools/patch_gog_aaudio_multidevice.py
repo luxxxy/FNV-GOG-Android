@@ -288,7 +288,7 @@ static SDL_AudioDevice *aaudio_GetCaptureDevice(void)
 }'''
     s = replace_function(s, "aaudio_DetectBrokenPlayState", detect, "replace broken-state detector")
 
-    leftovers = [(i, line) for i, line in enumerate(s.splitlines(), 1) if "audioDevice" in line]
+    leftovers = [(i, line) for i, line in enumerate(s.splitlines(), 1) if re.search(r"\\baudioDevice\\b", line)]
     if leftovers:
         for line_no, line in leftovers:
             print(f"Remaining audioDevice reference at SDL_aaudio.c:{line_no}: {line}", flush=True)
