@@ -163,6 +163,24 @@ jobs:
         run: |
           sdkmanager "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" "ndk;29.0.14206865"
 
+      - name: Set up JDK 17 for the native generator
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          architecture: x64
+
+      - name: Stage JDK in the location expected by upstream
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:JAVA_HOME 'bin/java.exe'
+          if (-not (Test-Path $source)) { throw "setup-java did not provide a JDK 17 java.exe." }
+          $destination = Join-Path $env:GITHUB_WORKSPACE 'port/.jdk/jdk17'
+          New-Item -ItemType Directory -Force $destination | Out-Null
+          Copy-Item -Path (Join-Path $env:JAVA_HOME '*') -Destination $destination -Recurse -Force
+          if (-not (Test-Path (Join-Path $destination 'bin/java.exe'))) { throw "Could not stage JDK 17 into port/.jdk." }
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
