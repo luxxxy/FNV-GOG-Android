@@ -298,33 +298,35 @@ jobs:
               raise SystemExit("Could not uniquely locate the Android versionCode.")
           gradle = gradle.replace(old_version, new_version, 1)
           signing_anchor = "    buildTypes {\n"
-          signing_block = """    signingConfigs {
-        fnvGog {
-            storeFile file(System.getenv("FNV_KEYSTORE_PATH"))
-            storePassword System.getenv("FNV_KEYSTORE_PASSWORD")
-            keyAlias "fnv-gog"
-            keyPassword System.getenv("FNV_KEYSTORE_PASSWORD")
-        }
-    }
-
-    buildTypes {
-"""
+          signing_block = (
+              "    signingConfigs {\n"
+              "        fnvGog {\n"
+              "            storeFile file(System.getenv(\"FNV_KEYSTORE_PATH\"))\n"
+              "            storePassword System.getenv(\"FNV_KEYSTORE_PASSWORD\")\n"
+              "            keyAlias \"fnv-gog\"\n"
+              "            keyPassword System.getenv(\"FNV_KEYSTORE_PASSWORD\")\n"
+              "        }\n"
+              "    }\n\n"
+              "    buildTypes {\n"
+          )
           if gradle.count(signing_anchor) != 1:
               raise SystemExit("Could not locate Android buildTypes for persistent signing.")
           gradle = gradle.replace(signing_anchor, signing_block, 1)
-          old_debug = """        debug {
-            externalNativeBuild { cmake { arguments "-DCMAKE_BUILD_TYPE=Release" } }
-            debuggable true
-            jniDebuggable false
-        }
-"""
-          new_debug = """        debug {
-            externalNativeBuild { cmake { arguments "-DCMAKE_BUILD_TYPE=Release" } }
-            signingConfig signingConfigs.fnvGog
-            debuggable true
-            jniDebuggable false
-        }
-"""
+          old_debug = (
+              "        debug {\n"
+              "            externalNativeBuild { cmake { arguments \"-DCMAKE_BUILD_TYPE=Release\" } }\n"
+              "            debuggable true\n"
+              "            jniDebuggable false\n"
+              "        }\n"
+          )
+          new_debug = (
+              "        debug {\n"
+              "            externalNativeBuild { cmake { arguments \"-DCMAKE_BUILD_TYPE=Release\" } }\n"
+              "            signingConfig signingConfigs.fnvGog\n"
+              "            debuggable true\n"
+              "            jniDebuggable false\n"
+              "        }\n"
+          )
           if gradle.count(old_debug) != 1:
               raise SystemExit("Could not uniquely locate the debug build type for persistent signing.")
           gradle = gradle.replace(old_debug, new_debug, 1)
