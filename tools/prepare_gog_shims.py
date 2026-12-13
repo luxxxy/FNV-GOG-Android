@@ -40,8 +40,15 @@ def main() -> None:
     handled = set(re.findall(r'GOG_IMPORT\(\s*"([^"]+)"\s*,', table_source))
     data_exports = set(re.findall(r'GOG_DATA\(\s*"([^"]+)"\s*\)', table_source))
     imports, ordinals = [], []
+    registry_imports = set()
     for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
-        if (entry.dll or b"").lower() != b"galaxywrp.dll":
+        dll = (entry.dll or b"").lower()
+        if dll == b"advapi32.dll":
+            registry_imports.update(
+                item.name.decode("ascii", "strict")
+                for item in entry.imports if item.name is not None
+            )
+        if dll != b"galaxywrp.dll":
             continue
         for item in entry.imports:
             if item.name is None:
@@ -56,6 +63,15 @@ def main() -> None:
     missing = sorted(set(imports) - handled - data_exports)
     if missing:
         raise SystemExit("Dedicated GOG handlers missing for: " + ", ".join(missing))
+    required_registry = {"RegOpenKeyExW", "RegQueryValueExW"}
+    missing_registry = sorted(required_registry & registry_imports)
+    source_registry = set(re.findall(
+        r'\{"ADVAPI32\.dll",\s*"(RegOpenKeyExW|RegQueryValueExW)"\s*,',
+        table_source
+    ))
+    if missing_registry - source_registry:
+        raise SystemExit("Dedicated GOG install-path registry handlers missing for: " +
+                         ", ".join(sorted(missing_registry - source_registry)))
 
     original = SHIMS.read_text(encoding="utf-8").replace("\r\n", "\n")
     declaration = "#if defined(GAME_FALLOUTNV)\nvoid gog_compat_init(void);\n#endif\n\n"
@@ -78,7 +94,8 @@ def main() -> None:
         raise SystemExit("Staged GOG runtime source differs from the checked-in source.")
     print("Staged dedicated GalaxyWrp.dll compatibility module.")
     print("Validated static GalaxyWrp imports: " + ", ".join(sorted(set(imports))))
-    print(f"Dedicated handlers registered: {len(handled)}; data exports: {len(data_exports)}.")
+    print(f"Dedicated GalaxyWrp handlers: {len(handled)}; data exports: {len(data_exports)}.")
+    print("GOG registry imports found: " + ", ".join(sorted(required_registry & registry_imports)))
     print("Generic Steam shim table and launcher/audio sources were not changed.")
 
 if __name__ == "__main__":

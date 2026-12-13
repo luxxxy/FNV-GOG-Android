@@ -7,6 +7,7 @@ This repository adapts the Android port for the user's GOG release of Fallout: N
 The original Android application, launcher, game activity, graphics path, SDL audio path, DirectSound implementation and game runtime remain the upstream port. GOG compatibility is implemented separately:
 
 - tools/gog_compat/runtime/gog_compat.c provides an explicit GalaxyWrp.dll import table and offline handlers. Galaxy imports are registered under the GalaxyWrp.dll module name, not aliased into the generic Steam shim table.
+- The same GOG layer virtualizes the GOG install-path registry key (Software\\Bethesda Softworks\\FalloutNV / Installed Path) and returns the port's virtual game folder for the wide-character registry calls.
 - tools/prepare_gog_shims.py validates the supplied GOG executable's static Galaxy imports and stages the dedicated compatibility source into the upstream runtime. It temporarily connects that source to the runtime import registry; the original runtime/shims.c is restored after APK compilation.
 - tools/regen_gen_gog.py runs native code generation using temporary copies of the upstream discovery/lifting tools. The upstream discover.py, lift.py and peimg.py files are never edited.
 - tools/gog_compat/audit.py checks the actual PE import/export tables. It verifies every static GalaxyWrp import against the dedicated GOG implementation and checks imports between the recompiled executable/DLL modules against the supplied PE exports.

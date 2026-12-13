@@ -44,6 +44,9 @@ def main() -> int:
     source = GOG_SOURCE.read_text(encoding="utf-8")
     registered = set(re.findall(r'GOG_IMPORT\(\s*"([^"]+)"\s*,', source))
     registered_data = set(re.findall(r'GOG_DATA\(\s*"([^"]+)"\s*\)', source))
+    registry_registered = set(re.findall(
+        r'\{"ADVAPI32\.dll",\s*"(RegOpenKeyExW|RegQueryValueExW)"\s*,', source
+    ))
     module_pes, report_modules = {}, {}
     for filename in INPUTS:
         path = game / filename
@@ -66,7 +69,7 @@ def main() -> int:
 
     providers = {name.lower(): name.lower() for name in
                  ("d3dx9_38.dll", "binkw32.dll", "libvorbis.dll", "libvorbisfile.dll")}
-    galaxy_imports, internal_edges, external = [], [], []
+    galaxy_imports, registry_imports, internal_edges, external = [], [], [], []
     errors = []
     for filename, pe in module_pes.items():
         display = next(x for x in INPUTS if x.lower() == filename)
@@ -77,6 +80,11 @@ def main() -> int:
                 known = registered_data if symbol in registered_data else registered
                 if item["ordinal"] or symbol not in known:
                     errors.append(f"{display}: GalaxyWrp.dll!{symbol} has no dedicated handler")
+                continue
+            if dll == "advapi32.dll" and symbol in ("RegOpenKeyExW", "RegQueryValueExW"):
+                registry_imports.append({"from": display, **item})
+                if item["ordinal"] or symbol not in registry_registered:
+                    errors.append(f"{display}: ADVAPI32.dll!{symbol} has no GOG install-path handler")
                 continue
             provider = providers.get(dll)
             if provider:
@@ -97,6 +105,7 @@ def main() -> int:
         "executable_sha256": report_modules["FalloutNV.exe"]["sha256"],
         "modules": report_modules,
         "galaxywrp_imports": galaxy_imports,
+        "gog_registry_imports": registry_imports,
         "recompiled_module_edges": internal_edges,
         "external_runtime_imports": external,
         "errors": errors,
@@ -108,6 +117,9 @@ def main() -> int:
         print(f"  {filename}: {len(module['imports'])} imports; SHA256 {module['sha256']}")
     print(f"  GalaxyWrp static imports: {len(galaxy_imports)}")
     for item in galaxy_imports:
+        print(f"    {item['from']}: {item['symbol']}")
+    print(f"  GOG install-path registry imports: {len(registry_imports)}")
+    for item in registry_imports:
         print(f"    {item['from']}: {item['symbol']}")
     print(f"  Recompiled DLL dependency edges: {len(internal_edges)}")
     print(f"  External Windows/runtime imports: {len(external)}")

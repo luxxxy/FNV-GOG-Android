@@ -29,6 +29,85 @@ static uint32_t g_install_path;
 static uint32_t g_cloud_names[GOG_CLOUD_FILES];
 static uint32_t g_cloud_sizes[GOG_CLOUD_FILES];
 
+
+/* ---- GOG FalloutNV install-path registry compatibility ----
+ * The GOG release queries HKLM\Software\Bethesda Softworks\FalloutNV
+ * for the "Installed Path" value. The original GalaxyWrp obtains this
+ * through GOG's Windows registry data. Return the same virtual game folder
+ * used by GetCurrentDirectoryW without depending on Android's host registry.
+ */
+#define GOG_DUMMY_REGKEY 0x7F00000Du
+#define GOG_ERROR_SUCCESS 0u
+#define GOG_ERROR_FILE_NOT_FOUND 2u
+#define GOG_ERROR_INVALID_PARAMETER 87u
+#define GOG_ERROR_MORE_DATA 234u
+#define GOG_REG_SZ 1u
+
+static uint16_t gog_fold_wchar(uint16_t ch) {
+    return (ch >= 'A' && ch <= 'Z') ? (uint16_t)(ch + ('a' - 'A')) : ch;
+}
+
+static int gog_wide_equals_ascii(uint32_t guest, const char *ascii) {
+    if (!guest || !ascii) return 0;
+    for (size_t i = 0; ascii[i]; ++i) {
+        uint16_t ch = M16(guest + (uint32_t)(2 * i));
+        if (!ch || gog_fold_wchar(ch) != gog_fold_wchar((uint8_t)ascii[i])) return 0;
+    }
+    return M16(guest + (uint32_t)(2 * strlen(ascii))) == 0;
+}
+
+static size_t gog_install_path_wide(uint16_t *out, size_t capacity) {
+    const char *path = GAME_WIN_DIR;
+    size_t n = 0;
+    while (*path && n + 2 < capacity) out[n++] = (uint8_t)*path++;
+    if (n && out[n - 1] != '/' && out[n - 1] != '\\' && n + 2 < capacity)
+        out[n++] = '/';
+    out[n] = 0;
+    return n + 1;
+}
+
+/* LONG WINAPI RegOpenKeyExW(HKEY, LPCWSTR, DWORD, REGSAM, PHKEY) */
+static void gog_reg_open_key_ex_w(CPU *c) {
+    uint32_t subkey = ARG(1), result = ARG(4);
+    if (!gog_wide_equals_ascii(subkey, "Software\\Bethesda Softworks\\FalloutNV")) {
+        if (result) M32(result) = 0;
+        RET(GOG_ERROR_FILE_NOT_FOUND, 5);
+    }
+    if (!result) RET(GOG_ERROR_INVALID_PARAMETER, 5);
+    M32(result) = GOG_DUMMY_REGKEY;
+    RET(GOG_ERROR_SUCCESS, 5);
+}
+
+/* LONG WINAPI RegQueryValueExW(HKEY, LPCWSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD) */
+static void gog_reg_query_value_ex_w(CPU *c) {
+    uint32_t key = ARG(0), value_name = ARG(1);
+    uint32_t type_out = ARG(3), data_out = ARG(4), size_out = ARG(5);
+    if (key != GOG_DUMMY_REGKEY ||
+        !gog_wide_equals_ascii(value_name, "Installed Path"))
+        RET(GOG_ERROR_FILE_NOT_FOUND, 6);
+    if (!size_out) RET(GOG_ERROR_INVALID_PARAMETER, 6);
+
+    uint16_t path[256];
+    size_t chars = gog_install_path_wide(path, sizeof(path) / sizeof(path[0]));
+    uint32_t needed = (uint32_t)(chars * sizeof(uint16_t));
+    uint32_t supplied = M32(size_out);
+
+    if (type_out) M32(type_out) = GOG_REG_SZ;
+    M32(size_out) = needed;
+    if (!data_out) RET(GOG_ERROR_SUCCESS, 6);
+    if (supplied < needed) RET(GOG_ERROR_MORE_DATA, 6);
+
+    for (size_t i = 0; i < chars; ++i)
+        M16(data_out + (uint32_t)(i * sizeof(uint16_t))) = path[i];
+    RET(GOG_ERROR_SUCCESS, 6);
+}
+
+static const ShimDef g_gog_registry_defs[] = {
+    {"ADVAPI32.dll", "RegOpenKeyExW", gog_reg_open_key_ex_w},
+    {"ADVAPI32.dll", "RegQueryValueExW", gog_reg_query_value_ex_w},
+    {NULL, NULL, NULL}
+};
+
 /* ---- Process-level Galaxy/Steamworks compatibility ---- */
 static void gog_api_init(CPU *c) { LOG("GalaxyWrp: offline GOG mode"); RETC(1); }
 static void gog_api_shutdown(CPU *c) { RETC(0); }
@@ -426,6 +505,7 @@ static const char *const g_gog_data[] = {
 #undef GOG_DATA
 
 void gog_compat_init(void) {
+    rt_register_shims(g_gog_registry_defs);
     rt_register_shims(g_gog_defs);
     for (unsigned i = 0; g_gog_data[i]; ++i) {
         uint32_t slot = gmalloc(4);
