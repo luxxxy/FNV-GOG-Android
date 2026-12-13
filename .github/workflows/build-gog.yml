@@ -245,6 +245,13 @@ jobs:
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw "Minimal GOG compatibility preparation failed." }
 
+      - name: Add launcher-free audio diagnostics
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python tools/patch_gog_dsound_diagnostics.py
+          if ($LASTEXITCODE -ne 0) { throw "Could not install launcher-free audio diagnostics." }
+
       - name: Remove any generated output before this clean build
         shell: pwsh
         run: |
