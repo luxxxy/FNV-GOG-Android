@@ -416,7 +416,7 @@ jobs:
           # only searches for otherwise unreferenced code and is needlessly
           # expensive for large system DLLs.
           $startMarker = '    for rnd in range(8):'
-          $endMarker = '    # Functions found by gap filling make direct calls and take addresses of their own;'
+          $endMarker = '    # Functions found by gap filling make direct calls'
           $start = $source.IndexOf($startMarker)
           $finish = $source.IndexOf($endMarker, $start)
           if ($start -lt 0 -or $finish -lt $start) {
