@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: fnv-gog-clean-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -245,10 +245,12 @@ jobs:
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw "Minimal GOG compatibility preparation failed." }
 
-      - name: Add launcher-free audio diagnostics
+      - name: Fix AAudio multi-output and add launcher-free audio diagnostics
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          python tools/patch_gog_aaudio_multidevice.py
+          if ($LASTEXITCODE -ne 0) { throw "Could not install AAudio multi-output support." }
           python tools/patch_gog_dsound_diagnostics.py
           if ($LASTEXITCODE -ne 0) { throw "Could not install launcher-free audio diagnostics." }
 
