@@ -507,59 +507,59 @@ jobs:
           $path = "port/tools/discover.py"
           $source = [IO.File]::ReadAllText($path).Replace("`r`n", "`n")
           $needle = '    # Coverage of .text.'
-          $code = @'
-    # A runtime entrypoint can be an instruction boundary inside a larger
-    # discovered function. Export it as an independent callable entry too.
-    if NEW_BASE == 0x08000000:
-        for item in os.environ.get("FNV_EXTRA_D3DX_ROOTS", "").split(","):
-            if not item.strip():
-                continue
-            target = int(item.strip(), 0)
-            if target in funcs:
-                print("forced d3dx entry 0x%08X is already a function start" % target, flush=True)
-                continue
-            aliased = False
-            for parent in sorted(funcs):
-                parent_blocks = funcs[parent]
-                for block_start in sorted(parent_blocks):
-                    insns = list(parent_blocks[block_start]["insns"])
-                    if target not in insns:
-                        continue
-                    clone = {}
-                    for start, block in parent_blocks.items():
-                        seq = list(block["insns"])
-                        if target in seq:
-                            cut = seq.index(target)
-                            if cut:
-                                clone[start] = {"insns": array("I", seq[:cut])}
-                            clone[target] = {"insns": array("I", seq[cut:])}
-                        else:
-                            clone[start] = {"insns": array("I", seq)}
-                    funcs[target] = clone
-                    print("created callable d3dx entry 0x%08X from containing function 0x%08X" %
-                          (target, parent), flush=True)
-                    aliased = True
-                    break
-                if aliased:
-                    break
-            if not aliased:
-                blocks, calls = explore_function(target)
-                if blocks is not None:
-                    funcs[target] = blocks
-                    print("recovered standalone d3dx entry 0x%08X" % target, flush=True)
-                else:
-                    raw = bytes(img[target - BASE:target - BASE + 16]).hex()
-                    containers = []
-                    for parent, parent_blocks in funcs.items():
-                        for start, block in parent_blocks.items():
-                            seq = list(block["insns"])
-                            if seq:
-                                end = seq[-1] + decode(seq[-1]).size
-                                if seq[0] <= target < end:
-                                    containers.append((parent, start, end))
-                    print("unresolved d3dx entry 0x%08X; bytes=%s; containing blocks=%s" %
-                          (target, raw, containers[:12]), flush=True)
-'@
+          $code = @(
+            '    # A runtime entrypoint can be an instruction boundary inside a larger',
+            '    # discovered function. Export it as an independent callable entry too.',
+            '    if NEW_BASE == 0x08000000:',
+            '        for item in os.environ.get("FNV_EXTRA_D3DX_ROOTS", "").split(","):',
+            '            if not item.strip():',
+            '                continue',
+            '            target = int(item.strip(), 0)',
+            '            if target in funcs:',
+            '                print("forced d3dx entry 0x%08X is already a function start" % target, flush=True)',
+            '                continue',
+            '            aliased = False',
+            '            for parent in sorted(funcs):',
+            '                parent_blocks = funcs[parent]',
+            '                for block_start in sorted(parent_blocks):',
+            '                    insns = list(parent_blocks[block_start]["insns"])',
+            '                    if target not in insns:',
+            '                        continue',
+            '                    clone = {}',
+            '                    for block_start2, block in parent_blocks.items():',
+            '                        seq = list(block["insns"])',
+            '                        if target in seq:',
+            '                            cut = seq.index(target)',
+            '                            if cut:',
+            '                                clone[block_start2] = {"insns": array("I", seq[:cut])}',
+            '                            clone[target] = {"insns": array("I", seq[cut:])}',
+            '                        else:',
+            '                            clone[block_start2] = {"insns": array("I", seq)}',
+            '                    funcs[target] = clone',
+            '                    print("created callable d3dx entry 0x%08X from containing function 0x%08X" %',
+            '                          (target, parent), flush=True)',
+            '                    aliased = True',
+            '                    break',
+            '                if aliased:',
+            '                    break',
+            '            if not aliased:',
+            '                blocks, calls = explore_function(target)',
+            '                if blocks is not None:',
+            '                    funcs[target] = blocks',
+            '                    print("recovered standalone d3dx entry 0x%08X" % target, flush=True)',
+            '                else:',
+            '                    raw = bytes(img[target - BASE:target - BASE + 16]).hex()',
+            '                    containers = []',
+            '                    for parent, parent_blocks in funcs.items():',
+            '                        for block_start2, block in parent_blocks.items():',
+            '                            seq = list(block["insns"])',
+            '                            if seq:',
+            '                                block_end = seq[-1] + decode(seq[-1]).size',
+            '                                if seq[0] <= target < block_end:',
+            '                                    containers.append((parent, block_start2, block_end))',
+            '                    print("unresolved d3dx entry 0x%08X; bytes=%s; containing blocks=%s" %',
+            '                          (target, raw, containers[:12]), flush=True)'
+          ) -join "`n"
           if (-not $source.Contains($needle)) { throw "Could not locate post-discovery insertion point." }
           $source = $source.Replace($needle, $code + "`n" + $needle)
           [IO.File]::WriteAllText($path, $source, [Text.UTF8Encoding]::new($false))
