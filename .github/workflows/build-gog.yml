@@ -69,7 +69,7 @@ jobs:
           # Keep the original port's bundled DirectX asset; do not patch LauncherActivity.
           $assets = "port/android/app/src/main/assets"
           New-Item -ItemType Directory -Force $assets | Out-Null
-          Copy-Item $dll.FullName (Join-Path $assets "d3dx9_38.dll") -Force
+          Copy-Item $dll (Join-Path $assets "d3dx9_38.dll") -Force
           Write-Host "Packaged d3dx9_38.dll as an APK asset without changing the launcher."
           Write-Host "Restored d3dx9_38.dll from Microsoft's DirectX June 2010 redistributable."
 
