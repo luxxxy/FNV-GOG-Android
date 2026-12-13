@@ -98,6 +98,7 @@ if missing:
 print("Verified GalaxyWrp imports:", len(gog_imports), flush=True)
 
 # Bundle the original DirectX DLL asset without modifying LauncherActivity.
+# Native LES lifting is handled by the workflow's patched upstream lifter.
 game_dll = ROOT / "game/d3dx9_38.dll"
 assets = ROOT / "port/android/app/src/main/assets"
 assets.mkdir(parents=True, exist_ok=True)
