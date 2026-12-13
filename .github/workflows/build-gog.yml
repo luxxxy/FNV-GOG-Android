@@ -506,10 +506,19 @@ jobs:
 
       - name: Generate complete native code for GOG executable and DLLs
         timeout-minutes: 105
-        shell: cmd
+        shell: pwsh
         env:
-          FNV_NATIVE_ONLY: "1"
-        run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
+          FNV_EXTRA_ROOTS: "0x00FDE590"
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m pip install capstone==5.0.9 pefile==2024.8.26 cryptography
+          if ($LASTEXITCODE -ne 0) { throw "Native-generation Python dependencies failed to install." }
+          python port/tools/regen_gen_falloutnv.py game
+          if ($LASTEXITCODE -ne 0) { throw "Native code generation failed." }
+          if (-not (Test-Path "port/gen/GAME") -or -not (Test-Path "port/gen/exe_table.c")) {
+            throw "Native generation did not produce its completion marker and executable table."
+          }
+          Write-Host "Native generation completed; APK compilation will run in the next step."
 
       - name: Save completed native code before APK compilation
         if: success()
