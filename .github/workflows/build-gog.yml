@@ -153,18 +153,18 @@ jobs:
 
           old_roots = "    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}"
           new_roots = """    roots = {entry} | {a for a in EXPORTS.values() if in_text(a)}
-              extra_env = ("FNV_EXTRA_ROOTS" if NEW_BASE is None else
-                           "FNV_EXTRA_D3DX_ROOTS" if NEW_BASE == 0x08000000 else None)
-              if extra_env:
-                  for item in os.environ.get(extra_env, "").split(","):
-                      if item.strip():
-                          reported = int(item.strip(), 0)
-                          candidates = (reported, BASE + reported)
-                          addr = next((candidate for candidate in candidates if in_text(candidate)), None)
-                          if addr is None:
-                              raise SystemExit("GOG runtime root 0x%08X is outside executable code" % reported)
-                          roots.add(addr)
-                          print("GOG runtime root 0x%08X registered" % addr, flush=True)"""
+          extra_env = ("FNV_EXTRA_ROOTS" if NEW_BASE is None else
+                       "FNV_EXTRA_D3DX_ROOTS" if NEW_BASE == 0x08000000 else None)
+          if extra_env:
+              for item in os.environ.get(extra_env, "").split(","):
+                  if item.strip():
+                      reported = int(item.strip(), 0)
+                      candidates = (reported, BASE + reported)
+                      addr = next((candidate for candidate in candidates if in_text(candidate)), None)
+                      if addr is None:
+                          raise SystemExit("GOG runtime root 0x%08X is outside executable code" % reported)
+                      roots.add(addr)
+                      print("GOG runtime root 0x%08X registered" % addr, flush=True)"""
           if source.count(old_roots) != 1:
               raise SystemExit("Could not locate upstream function-discovery roots.")
           source = source.replace(old_roots, new_roots, 1)
