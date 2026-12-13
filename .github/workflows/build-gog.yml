@@ -158,6 +158,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $sha = (Get-FileHash "game/FalloutNV.exe" -Algorithm SHA1).Hash.ToLowerInvariant()
+          $env:FNV_GOG_SHA = $sha
           Add-Content $env:GITHUB_ENV "FNV_GOG_SHA=$sha"
           Write-Host "GOG executable SHA-1: $sha"
           python tools/prepare_gog_app.py
