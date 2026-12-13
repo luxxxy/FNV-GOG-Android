@@ -225,12 +225,12 @@ jobs:
             port/gen
             port/analysis
           key: ${{ runner.os }}-fnv-gog-isolated-v10-${{ hashFiles('tools/regen_gen_gog.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
+          restore-keys: |
+            ${{ runner.os }}-fnv-gog-minimal-v9-
 
-      - name: Generate the GOG executable and DirectX code with isolated upstream tooling
+      - name: Generate or validate native code for the exact GOG inputs
         timeout-minutes: 105
         shell: pwsh
-        env:
-          NATIVE_CACHE_HIT: ${{ steps.native-cache-restore.outputs.cache-hit }}
         run: |
           $ErrorActionPreference = "Stop"
           $required = @(
@@ -247,15 +247,21 @@ jobs:
             "port/analysis/functions_vorbisf.json"
           )
           $missing = @($required | Where-Object { -not (Test-Path $_) })
-          if ($env:NATIVE_CACHE_HIT -eq "true" -and $missing.Count -eq 0) {
+          $valid = $false
+          if ($missing.Count -eq 0) {
             python tools/regen_gen_gog.py --validate
-            if ($LASTEXITCODE -ne 0) { throw "Cached native output failed validation." }
-            Write-Host "Validated native code cache from the minimal GOG pipeline."
-          } else {
+            if ($LASTEXITCODE -eq 0) {
+              $valid = $true
+              Write-Host "Validated restored native output for the exact GOG inputs."
+            } else {
+              Write-Host "Restored native output failed validation; regenerating from the GOG files."
+            }
+          }
+          if (-not $valid) {
             if (Test-Path "port/gen") { Remove-Item -Recurse -Force "port/gen" }
             if (Test-Path "port/analysis") { Remove-Item -Recurse -Force "port/analysis" }
             python tools/regen_gen_gog.py game
-            if ($LASTEXITCODE -ne 0) { throw "Minimal GOG native code generation failed." }
+            if ($LASTEXITCODE -ne 0) { throw "GOG native code generation failed." }
           }
 
       - name: Save the validated GOG native code
