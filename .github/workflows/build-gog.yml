@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: fnv-gog-clean-${{ github.ref }}
+  group: fnv-gog-current-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
