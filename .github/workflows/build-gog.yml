@@ -291,6 +291,38 @@ jobs:
           if activity.count(method_anchor) != 1:
               raise SystemExit("Could not uniquely locate the last-exit method anchor.")
           activity = activity.replace(method_anchor, method + method_anchor, 1)
+          exit_old = """                    w.write(new Date(e.getTimestamp()) + ": reason " + reasonName(e.getReason())
+                            + " status " + e.getStatus() + " importance " + e.getImportance()
+                            + " pss " + e.getPss() / 1024 + "MB rss " + e.getRss() / 1024 + "MB"
+                            + " desc " + e.getDescription() + "\n");
+                }"""
+          exit_new = """                    w.write(new Date(e.getTimestamp()) + ": reason " + reasonName(e.getReason())
+                            + " status " + e.getStatus() + " importance " + e.getImportance()
+                            + " pss " + e.getPss() / 1024 + "MB rss " + e.getRss() / 1024 + "MB"
+                            + " desc " + e.getDescription() + "\n");
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        try (java.io.InputStream trace = e.getTraceInputStream()) {
+                            if (trace != null) {
+                                File dump = new File(dir, "last_tombstone_" + e.getTimestamp() + ".txt");
+                                try (java.io.FileOutputStream out = new java.io.FileOutputStream(dump)) {
+                                    byte[] buffer = new byte[65536];
+                                    long total = 0;
+                                    for (int n; (n = trace.read(buffer)) != -1 && total < 16L * 1024 * 1024;) {
+                                        int write = (int)Math.min(n, 16L * 1024 * 1024 - total);
+                                        out.write(buffer, 0, write);
+                                        total += write;
+                                    }
+                                }
+                                android.util.Log.i("FalloutGOG", "Saved previous process trace: " + dump.getName());
+                            }
+                        } catch (Exception traceError) {
+                            android.util.Log.w("FalloutGOG", "Could not save previous process trace", traceError);
+                        }
+                    }
+                }"""
+          if activity.count(exit_old) != 1:
+              raise SystemExit("Could not uniquely locate ActivityManager exit-history loop.")
+          activity = activity.replace(exit_old, exit_new, 1)
           activity_path.write_text(activity, encoding="utf-8", newline="\n")
           print("Applied GOG entrypoint handling; preserved original LauncherActivity and added game-activity DLL staging.")
           '@ | python -
