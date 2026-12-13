@@ -389,8 +389,11 @@ jobs:
           if activity.count(method_anchor) != 1:
               raise SystemExit("Could not uniquely locate the last-exit method anchor.")
           activity = activity.replace(method_anchor, method + method_anchor, 1)
-          exit_anchor = """                            + " desc " + e.getDescription() + "\n");"""
-          exit_extra = exit_anchor + """
+          exit_anchor = "e.getDescription()"
+          if activity.count(exit_anchor) != 1:
+              raise SystemExit("Could not uniquely locate ActivityManager exit-history expression.")
+          line_end = activity.index("\n", activity.index(exit_anchor)) + 1
+          trace_block = """
                     if (Build.VERSION.SDK_INT >= 31) {
                         try (java.io.InputStream trace = e.getTraceInputStream()) {
                             if (trace != null) {
@@ -409,10 +412,9 @@ jobs:
                         } catch (Exception traceError) {
                             android.util.Log.w("FalloutGOG", "Could not save previous process trace", traceError);
                         }
-                    }"""
-          if activity.count(exit_anchor) != 1:
-              raise SystemExit("Could not uniquely locate ActivityManager exit-history line.")
-          activity = activity.replace(exit_anchor, exit_extra, 1)
+                    }
+"""
+          activity = activity[:line_end] + trace_block + activity[line_end:]
           activity_path.write_text(activity, encoding="utf-8", newline="\n")
           print("Applied GOG entrypoint handling; preserved original LauncherActivity and added game-activity DLL staging.")
           '@ | python -
