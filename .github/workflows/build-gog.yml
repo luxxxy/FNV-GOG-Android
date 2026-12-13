@@ -44,7 +44,7 @@ jobs:
             if (-not (Test-Path (Join-Path "game" $name))) { throw "Missing release asset: $name" }
           }
 
-      - name: Restore DirectX 9 runtime dependency for the original port build
+      - name: Restore the architecture-matched DirectX 9 runtime dependency
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -57,22 +57,39 @@ jobs:
           New-Item -ItemType Directory -Force $extract | Out-Null
           $process = Start-Process -FilePath $installer -ArgumentList "/Q", "/T:$extract" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "DirectX redistributable extraction failed: $($process.ExitCode)" }
-          $cabExtract = Join-Path $extract "cabinet_contents"
+          function Get-PEMachine([string]$Path) {
+            $bytes = [IO.File]::ReadAllBytes($Path)
+            if ($bytes.Length -lt 64) { throw "File is too small to be a PE image: $Path" }
+            $peOffset = [BitConverter]::ToInt32($bytes, 0x3c)
+            if ($peOffset -lt 0 -or $peOffset + 6 -gt $bytes.Length) { throw "Invalid PE header offset in $Path" }
+            if ([BitConverter]::ToUInt32($bytes, $peOffset) -ne 0x00004550) { throw "Invalid PE signature in $Path" }
+            return [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          }
+          $gameMachine = Get-PEMachine "game/FalloutNV.exe"
+          if ($gameMachine -ne 0x014c) { throw ("Expected 32-bit FalloutNV.exe (machine 0x014c), found 0x{0:X4}" -f $gameMachine) }
+          Write-Host ("FalloutNV.exe PE machine: 0x{0:X4}" -f $gameMachine)
+          $cabExtract = Join-Path $extract "d3dx_candidates"
           New-Item -ItemType Directory -Force $cabExtract | Out-Null
-          $cab = Get-ChildItem -Path $extract -Filter "*.cab" -Recurse | Where-Object { $_.Name -match "d3dx9_38" } | Select-Object -First 1
-          if (-not $cab) { throw "DirectX redistributable did not contain the d3dx9_38 cabinet." }
-          & expand.exe "-F:d3dx9_38.dll" $cab.FullName $cabExtract
-          if ($LASTEXITCODE -ne 0) { throw "Could not extract d3dx9_38.dll from $($cab.Name)." }
-          $dll = Join-Path $cabExtract "d3dx9_38.dll"
-          if (-not (Test-Path $dll)) { throw "d3dx9_38.dll was not found after cabinet extraction." }
+          $cabs = Get-ChildItem -Path $extract -Filter "*.cab" -Recurse | Where-Object { $_.Name -match "d3dx9_38" }
+          if (-not $cabs) { throw "DirectX redistributable did not contain a d3dx9_38 cabinet." }
+          $dll = $null
+          foreach ($cab in $cabs) {
+            $candidateDir = Join-Path $cabExtract ([IO.Path]::GetFileNameWithoutExtension($cab.Name))
+            New-Item -ItemType Directory -Force $candidateDir | Out-Null
+            & expand.exe "-F:d3dx9_38.dll" $cab.FullName $candidateDir
+            if ($LASTEXITCODE -ne 0) { Write-Warning ("Could not extract d3dx9_38.dll from " + $cab.Name); continue }
+            $candidate = Join-Path $candidateDir "d3dx9_38.dll"
+            if (-not (Test-Path $candidate)) { continue }
+            $machine = Get-PEMachine $candidate
+            Write-Host ("Candidate {0}: PE machine 0x{1:X4}" -f $cab.Name, $machine)
+            if ($machine -eq $gameMachine) { $dll = $candidate; break }
+          }
+          if (-not $dll) { throw "No d3dx9_38.dll with the same PE architecture as FalloutNV.exe was found." }
           Copy-Item $dll (Join-Path "game" "d3dx9_38.dll") -Force
-          # Keep the original port's bundled DirectX asset; do not patch LauncherActivity.
           $assets = "port/android/app/src/main/assets"
           New-Item -ItemType Directory -Force $assets | Out-Null
           Copy-Item $dll (Join-Path $assets "d3dx9_38.dll") -Force
-          Write-Host "Packaged d3dx9_38.dll as an APK asset without changing the launcher."
-          Write-Host "Restored d3dx9_38.dll from Microsoft's DirectX June 2010 redistributable."
-
+          Write-Host "Selected and packaged architecture-matched d3dx9_38.dll without changing LauncherActivity."
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -711,7 +728,7 @@ jobs:
           path: |
             port/gen
             port/analysis
-          key: ${{ runner.os }}-fnv-gog-native-v6-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
+          key: ${{ runner.os }}-fnv-gog-native-v7-e73d948d0f1c9d468c4a75cfb84883279cbe33da-${{ hashFiles('game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
 
       - name: Generate complete native code for GOG executable and DLLs
         timeout-minutes: 105
