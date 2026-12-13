@@ -55,5 +55,7 @@ Every build verifies:
 - a complete Bink, Vorbis, VorbisFile, D3DX and executable code-generation output;
 - APK package ID, app label and signing certificate.
 
+The build computes the GOG executable SHA-1 once and passes it directly to the preparation script before adding it to the workflow environment. This keeps the launcher hash check bound to the exact executable used for native generation.
+
 A successful CI build proves the APK was generated and signed; runtime audio
 must still be confirmed on-device.
