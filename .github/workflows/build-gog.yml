@@ -51,7 +51,7 @@ jobs:
         id: fnv-signing-cache
         with:
           path: ${{ runner.temp }}/fnv-gog-signing
-          key: fnv-gog-signing-v1
+          key: fnv-gog-signing-v2
 
       - name: Create or validate persistent GOG signing key
         shell: pwsh
@@ -79,7 +79,7 @@ jobs:
           & $keytool -list -keystore $keystore -storepass $password -alias fnv-gog
           if ($LASTEXITCODE -ne 0) { throw 'Persistent GOG signing keystore failed validation.' }
           Add-Content $env:GITHUB_ENV "FNV_KEYSTORE_PATH=$keystore"
-          Add-Content $env:GITHUB_ENV "FNV_KEYSTORE_PASSWORD=$password"
+          Add-Content $env:GITHUB_ENV "FNV_KEYSTORE_PASSWORD_FILE=$passwordFile"
           Add-Content $env:GITHUB_ENV "FNV_VERSION_CODE=$env:GITHUB_RUN_NUMBER"
           Write-Host 'Persistent GOG signing identity is ready; key material stays in the Actions cache and is not included in build artifacts.'
 
@@ -88,7 +88,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/fnv-gog-signing
-          key: fnv-gog-signing-v1
+          key: fnv-gog-signing-v2
 
       - name: Download the user's four GOG game inputs
         shell: pwsh
@@ -389,15 +389,8 @@ jobs:
           if activity.count(method_anchor) != 1:
               raise SystemExit("Could not uniquely locate the last-exit method anchor.")
           activity = activity.replace(method_anchor, method + method_anchor, 1)
-          exit_old = """                    w.write(new Date(e.getTimestamp()) + ": reason " + reasonName(e.getReason())
-                            + " status " + e.getStatus() + " importance " + e.getImportance()
-                            + " pss " + e.getPss() / 1024 + "MB rss " + e.getRss() / 1024 + "MB"
-                            + " desc " + e.getDescription() + "\n");
-                }"""
-          exit_new = """                    w.write(new Date(e.getTimestamp()) + ": reason " + reasonName(e.getReason())
-                            + " status " + e.getStatus() + " importance " + e.getImportance()
-                            + " pss " + e.getPss() / 1024 + "MB rss " + e.getRss() / 1024 + "MB"
-                            + " desc " + e.getDescription() + "\n");
+          exit_anchor = """                            + " desc " + e.getDescription() + "\n");"""
+          exit_extra = exit_anchor + """
                     if (Build.VERSION.SDK_INT >= 31) {
                         try (java.io.InputStream trace = e.getTraceInputStream()) {
                             if (trace != null) {
@@ -416,11 +409,10 @@ jobs:
                         } catch (Exception traceError) {
                             android.util.Log.w("FalloutGOG", "Could not save previous process trace", traceError);
                         }
-                    }
-                }"""
-          if activity.count(exit_old) != 1:
-              raise SystemExit("Could not uniquely locate ActivityManager exit-history loop.")
-          activity = activity.replace(exit_old, exit_new, 1)
+                    }"""
+          if activity.count(exit_anchor) != 1:
+              raise SystemExit("Could not uniquely locate ActivityManager exit-history line.")
+          activity = activity.replace(exit_anchor, exit_extra, 1)
           activity_path.write_text(activity, encoding="utf-8", newline="\n")
           print("Applied GOG entrypoint handling; preserved original LauncherActivity and added game-activity DLL staging.")
           '@ | python -
@@ -480,10 +472,14 @@ jobs:
 
       - name: Build from the pinned upstream source
         timeout-minutes: 170
-        shell: cmd
+        shell: pwsh
         env:
           FNV_EXTRA_D3DX_ROOTS: "0x08367641"
-        run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:FNV_KEYSTORE_PASSWORD = [IO.File]::ReadAllText($env:FNV_KEYSTORE_PASSWORD_FILE).Trim()
+          & "$env:GITHUB_WORKSPACE\build_gog_windows.bat" "$env:GITHUB_WORKSPACE\game"
+          if ($LASTEXITCODE -ne 0) { throw "Native GOG build failed with exit code $LASTEXITCODE." }
 
       - name: Retain native symbols for crash analysis
         shell: pwsh
