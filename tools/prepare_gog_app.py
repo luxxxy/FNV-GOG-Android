@@ -1,21 +1,30 @@
 #!/usr/bin/env python3
-"""Apply only the Android app identity and folder-preparation changes for GOG."""
+"""Apply only the package identity required by the GOG build.
 
+The upstream launcher/activity, SDL audio Java code, and native audio/runtime
+sources are deliberately protected and must remain byte-identical to upstream.
+"""
 from pathlib import Path
+import os
 import subprocess
 import sys
 
 UPSTREAM_COMMIT = "e73d948d0f1c9d468c4a75cfb84883279cbe33da"
 PORT = Path("port")
-
+PROTECTED = (
+    "android/app/src/main/java/com/tj/oblivion/LauncherActivity.java",
+    "android/app/src/main/java/com/tj/oblivion/OblivionActivity.java",
+    "android/app/src/main/java/org/libsdl/app/SDLAudioManager.java",
+    "runtime/dsound.c",
+    "runtime/modules.c",
+    "runtime/platform_sdl.c",
+    "runtime/xaudio2.c",
+)
 
 def git(*args: str) -> str:
     return subprocess.check_output(
-        ["git", "-C", str(PORT), *args],
-        text=True,
-        encoding="utf-8",
+        ["git", "-C", str(PORT), *args], text=True, encoding="utf-8"
     ).strip()
-
 
 def replace_once(source: str, old: str, new: str, label: str) -> str:
     count = source.count(old)
@@ -23,44 +32,40 @@ def replace_once(source: str, old: str, new: str, label: str) -> str:
         raise SystemExit(f"{label}: expected exactly one source anchor, found {count}")
     return source.replace(old, new, 1)
 
-
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8").replace("\r\n", "\n")
-
 
 def write(path: Path, source: str) -> None:
     path.write_text(source, encoding="utf-8", newline="\n")
 
-
-def verify_original_launcher() -> str:
+def verify_upstream_and_protected_sources() -> dict[str, str]:
     actual = git("rev-parse", "HEAD")
     if actual != UPSTREAM_COMMIT:
-        raise SystemExit(
-            f"Wrong upstream baseline: expected {UPSTREAM_COMMIT}, found {actual}"
-        )
-    launcher = "android/app/src/main/java/com/tj/oblivion/LauncherActivity.java"
-    baseline_blob = git("rev-parse", f"HEAD:{launcher}")
-    working_blob = git("hash-object", launcher)
-    if baseline_blob != working_blob:
-        raise SystemExit("The original upstream LauncherActivity.java was modified.")
-    return baseline_blob
+        raise SystemExit(f"Wrong upstream baseline: expected {UPSTREAM_COMMIT}, found {actual}")
+    blobs = {}
+    for rel in PROTECTED:
+        baseline = git("rev-parse", f"HEAD:{rel}")
+        working = git("hash-object", rel)
+        if baseline != working:
+            raise SystemExit(f"Protected upstream source was already modified: {rel}")
+        blobs[rel] = baseline
+    return blobs
 
-
-def prepare_gradle() -> None:
+def prepare_gradle(gog_sha1: str) -> None:
     path = PORT / "android/app/build.gradle"
     source = read(path)
-
+    # Keep upstream app label, launcher title, game name and required DLL list.
     source = replace_once(
         source,
-        "falloutnv: [pkg: 'com.tj.fallout', app: 'Fallout', title: 'Fallout Recompiled', name: 'Fallout: New Vegas',",
-        "falloutnv: [pkg: 'com.tj.fallout.gog', app: 'Fallout GOG', title: 'Fallout Recompiled', name: 'Fallout: New Vegas',",
-        "set side-by-side GOG package identity",
+        "falloutnv: [pkg: 'com.tj.fallout', app: 'Fallout',",
+        "falloutnv: [pkg: 'com.tj.fallout.gog', app: 'Fallout',",
+        "set side-by-side package ID without changing the app label",
     )
+    old_sha = "sha: 'd068f394521a67c6e74fe572f59bd1be71e855f3,6c5dcb6173c8509272f83bacfb5b11b664e00012', define: 'GAME_FALLOUTNV'],"
+    new_sha = f"sha: '{gog_sha1}', define: 'GAME_FALLOUTNV'],"
     source = replace_once(
-        source,
-        "                dlls: 'd3dx9_38.dll,binkw32.dll,libvorbis.dll,libvorbisfile.dll',",
-        "                dlls: 'binkw32.dll,libvorbis.dll,libvorbisfile.dll',",
-        "let the GOG folder picker accept the bundled DirectX DLL",
+        source, old_sha, new_sha,
+        "restrict the launcher to the exact GOG executable used for native generation",
     )
     source = replace_once(
         source,
@@ -68,7 +73,6 @@ def prepare_gradle() -> None:
         "        versionCode Integer.parseInt(System.getenv('FNV_VERSION_CODE') ?: '1')",
         "set monotonically increasing APK version code",
     )
-
     signing_block = (
         "    signingConfigs {\n"
         "        fnvGog {\n"
@@ -99,7 +103,6 @@ def prepare_gradle() -> None:
     source = replace_once(source, old_debug, new_debug, "sign the installable GOG debug APK")
     write(path, source)
 
-
 def prepare_runtime_package_path() -> None:
     path = PORT / "runtime/game.h"
     source = read(path)
@@ -107,75 +110,31 @@ def prepare_runtime_package_path() -> None:
         source,
         '#define GAME_PKG_DIR   "com.tj.fallout"',
         '#define GAME_PKG_DIR   "com.tj.fallout.gog"',
-        "match the runtime package directory to the GOG app id",
+        "match runtime private-data path to the side-by-side package ID",
     )
     write(path, source)
-
-
-def prepare_d3dx_staging() -> None:
-    path = PORT / "android/app/src/main/java/com/tj/oblivion/OblivionActivity.java"
-    source = read(path)
-
-    on_create = (
-        "    protected void onCreate(Bundle savedInstanceState) {\n"
-        "        saveLastExit();"
-    )
-    on_create_new = (
-        "    protected void onCreate(Bundle savedInstanceState) {\n"
-        "        installBundledD3dx();\n"
-        "        saveLastExit();"
-    )
-    source = replace_once(source, on_create, on_create_new, "stage DirectX before SDL startup")
-
-    method_anchor = "    @Override\n    protected void onCreate(Bundle savedInstanceState) {"
-    method = (
-        "    /* The original launcher remains untouched. The x86 DirectX DLL is\n"
-        "     * bundled in the APK and copied only when the selected GOG folder lacks it. */\n"
-        "    private void installBundledD3dx() {\n"
-        "        String game = getIntent().getStringExtra(\"game\");\n"
-        "        if (game == null) return;\n"
-        "        File target = new File(game, \"d3dx9_38.dll\");\n"
-        "        if (target.isFile() && target.length() > 0) return;\n"
-        "        File temp = new File(game, \"d3dx9_38.dll.tmp\");\n"
-        "        try (java.io.InputStream in = getAssets().open(\"d3dx9_38.dll\");\n"
-        "             java.io.OutputStream out = new java.io.FileOutputStream(temp)) {\n"
-        "            byte[] buffer = new byte[65536];\n"
-        "            for (int n; (n = in.read(buffer)) != -1;) out.write(buffer, 0, n);\n"
-        "            out.flush();\n"
-        "        } catch (Exception e) {\n"
-        "            temp.delete();\n"
-        "            android.util.Log.e(\"FalloutGOG\", \"Could not copy bundled d3dx9_38.dll\", e);\n"
-        "            return;\n"
-        "        }\n"
-        "        if (target.exists() && !target.delete()) {\n"
-        "            temp.delete();\n"
-        "            android.util.Log.e(\"FalloutGOG\", \"Could not replace empty d3dx9_38.dll\");\n"
-        "            return;\n"
-        "        }\n"
-        "        if (!temp.renameTo(target)) {\n"
-        "            temp.delete();\n"
-        "            android.util.Log.e(\"FalloutGOG\", \"Could not install d3dx9_38.dll in game folder\");\n"
-        "        }\n"
-        "    }\n\n"
-    )
-    source = replace_once(source, method_anchor, method + method_anchor, "add bundled DirectX staging")
-    write(path, source)
-
 
 def main() -> None:
-    launcher_blob = verify_original_launcher()
-    prepare_gradle()
+    protected_blobs = verify_upstream_and_protected_sources()
+    gog_sha1 = os.environ.get("FNV_GOG_SHA", "").strip().lower()
+    if len(gog_sha1) != 40 or any(c not in "0123456789abcdef" for c in gog_sha1):
+        raise SystemExit("FNV_GOG_SHA must be the 40-character SHA-1 of game/FalloutNV.exe.")
+    prepare_gradle(gog_sha1)
     prepare_runtime_package_path()
-    prepare_d3dx_staging()
-    if git("hash-object", "android/app/src/main/java/com/tj/oblivion/LauncherActivity.java") != launcher_blob:
-        raise SystemExit("The original launcher changed during GOG preparation.")
-    print("Prepared the GOG app identity and bundled x86 DirectX staging.")
-    print("The official 0.10.3 source and original LauncherActivity.java remain unchanged.")
-
+    for rel, expected in protected_blobs.items():
+        if git("hash-object", rel) != expected:
+            raise SystemExit(f"GOG preparation changed protected upstream source: {rel}")
+    gradle = read(PORT / "android/app/build.gradle")
+    if "app: 'Fallout GOG'" in gradle:
+        raise SystemExit("The upstream app label must remain 'Fallout'.")
+    if "d3dx9_38.dll,binkw32.dll,libvorbis.dll,libvorbisfile.dll" not in gradle:
+        raise SystemExit("The upstream required-DLL validation list was changed.")
+    print(f"Prepared com.tj.fallout.gog for exact GOG executable SHA-1 {gog_sha1}.")
+    print("Launcher, game activity, SDL audio Java and native audio sources are unchanged.")
 
 if __name__ == "__main__":
     try:
         main()
     except (OSError, subprocess.CalledProcessError) as error:
-        print(f"GOG preparation failed: {error}", file=sys.stderr)
+        print(f"GOG app preparation failed: {error}", file=sys.stderr)
         raise

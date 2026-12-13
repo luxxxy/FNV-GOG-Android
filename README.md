@@ -1,35 +1,59 @@
-# Fallout: New Vegas for Android — GOG build
+# Fallout: New Vegas GOG Android build
 
-This repository builds the Android port from the official [Fallout_Android](https://github.com/ttom795/Fallout_Android) **0.10.3** release as its baseline. The upstream submodule is pinned to commit `e73d948d0f1c9d468c4a75cfb84883279cbe33da`.
+This repository builds the official ttom795/Fallout_Android port at the exact
+upstream commit e73d948d0f1c9d468c4a75cfb84883279cbe33da (release 0.10.3) with
+only the compatibility changes required by the GOG executable.
 
-The adaptation is limited to the DRM-free GOG executable and its required native modules:
+## Compatibility boundary
 
-- Rebuilds the native code from the supplied GOG executable and DLLs.
-- Bypasses the upstream Steam executable SHA-1 allow-list for this GOG build.
-- Registers the GOG `GalaxyWrp.dll` imports against the port's existing offline Steam compatibility shims.
-- Bundles the matching 32-bit `d3dx9_38.dll` and places it in the selected game folder when missing.
+The shipped application keeps the upstream launcher, game activity, SDL audio
+Java code, DirectSound implementation, module loader and other audio sources
+byte-for-byte unchanged. The app label remains Fallout; the application ID is
+com.tj.fallout.gog so it installs alongside a normal upstream build. The
+launcher checks the SHA-1 of the exact GOG executable used to generate the
+native code.
 
-The upstream `LauncherActivity.java` is kept unchanged. No audio backend, renderer, physics, or crash-handling modifications are carried on top of upstream.
+The GOG-only changes are limited to:
+- the side-by-side package ID and matching private-data directory;
+- a SHA-1 allow-list entry for the exact FalloutNV.exe used by the build;
+- temporary function-discovery/lifting entry points for the GOG executable and
+  DirectX 9 module, with the upstream tools restored byte-for-byte immediately
+  after native generation;
+- temporary GalaxyWrp.dll import aliases to the existing offline Steam shims,
+  restored after APK compilation.
 
-## Build inputs
+Bink and Vorbis DLLs are generated with the upstream discovery and lifting
+algorithms. No audio backend, launcher screen, media library, or audio-related
+runtime source is patched.
 
-The GitHub release tag `gog-build-1` must contain these four files:
+## Build inputs and installation
 
-- `FalloutNV.exe`
-- `binkw32.dll`
-- `libvorbis.dll`
-- `libvorbisfile.dll`
+The private gog-build-1 release contains the user's own:
+- FalloutNV.exe
+- binkw32.dll
+- libvorbis.dll
+- libvorbisfile.dll
 
-The workflow downloads the x86 `d3dx9_38.dll` from Microsoft's DirectX June 2010 redistributable, checking its PE architecture against `FalloutNV.exe`. Do not upload the full game folder or saves to the build repository.
+The workflow obtains the matching 32-bit d3dx9_38.dll from Microsoft's
+DirectX June 2010 redistributable. The upstream launcher still requires this
+DLL in the selected game folder. It is published as the separate artifact
+Fallout-GOG-Required-D3DX9; place that file beside FalloutNV.exe in the game
+folder before selecting it. The launcher validation list is not weakened and
+no code copies files into the game folder.
 
-## Build
+Install the APK artifact. It uses com.tj.fallout.gog and is signed with a
+persistent key so later builds can update it. Game saves remain in the
+selected game folder under port/save.
 
-Open **Actions → Build GOG Fallout New Vegas Android APK → Run workflow** and use release tag `gog-build-1`. The output is the `Fallout-GOG-Android-APK` workflow artifact.
+## Validation
 
-The APK uses package ID `com.tj.fallout.gog` so it can be installed alongside the original upstream package. Repeated GOG builds use one persistent signing key and increasing version codes.
+Every build verifies:
+- the exact upstream submodule commit;
+- unchanged launcher/activity and SDL audio Java sources;
+- unchanged DirectSound, module-loading and SDL audio runtime sources;
+- exact restoration of the upstream function-discovery and lifting tools;
+- a complete Bink, Vorbis, VorbisFile, D3DX and executable code-generation output;
+- APK package ID, app label and signing certificate.
 
-## On the phone
-
-Keep the complete GOG installation on shared storage, including `Data/`, INI files, music, video, and the original game DLLs. Select that folder in the launcher. The bundled x86 DirectX DLL is copied into the selected folder if it is missing.
-
-The port stores its saves and settings in the selected game folder under `port/save`; the build does not package, replace, or delete them.
+A successful CI build proves the APK was generated and signed; runtime audio
+must still be confirmed on-device.
