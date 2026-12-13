@@ -285,6 +285,8 @@ jobs:
               raise SystemExit("Missing GalaxyWrp shim(s): " + ", ".join(missing))
           shim_path.write_text(shim, encoding="utf-8", newline="\n")
           print("Verified", len(gog_imports), "static GalaxyWrp imports.")
+          gradle_path = Path("port/android/app/build.gradle")
+          gradle = gradle_path.read_text(encoding="utf-8").replace("\r\n", "\n")
           old_app = "falloutnv: [pkg: 'com.tj.fallout', app: 'Fallout',"
           new_app = "falloutnv: [pkg: 'com.tj.fallout.gog', app: 'Fallout GOG',"
           if gradle.count(old_app) != 1:
