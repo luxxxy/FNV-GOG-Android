@@ -328,6 +328,12 @@ jobs:
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw "Minimal GOG compatibility preparation failed." }
 
+      - name: Harden guest critical-section initialization
+        shell: pwsh
+        run: |
+          python tools/patch_gog_critical_section.py
+          if ($LASTEXITCODE -ne 0) { throw "Could not harden guest critical-section initialization." }
+
       - name: Correct import audit for the recompiled GOG DLL set
         shell: pwsh
         run: |
