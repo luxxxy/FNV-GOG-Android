@@ -241,6 +241,14 @@ jobs:
               raise SystemExit("Missing GalaxyWrp shim(s): " + ", ".join(missing))
           shim_path.write_text(shim, encoding="utf-8", newline="\n")
           print("Verified", len(gog_imports), "static GalaxyWrp imports.")
+          gradle_path = Path("port/android/app/build.gradle")
+          gradle = gradle_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+          old_dlls = "dlls: 'd3dx9_38.dll,binkw32.dll,libvorbis.dll,libvorbisfile.dll'"
+          new_dlls = "dlls: 'binkw32.dll,libvorbis.dll,libvorbisfile.dll'"
+          if gradle.count(old_dlls) != 1:
+              raise SystemExit("Could not uniquely locate the GOG folder DLL validation list.")
+          gradle_path.write_text(gradle.replace(old_dlls, new_dlls, 1), encoding="utf-8", newline="\n")
+          print("GOG folder validation no longer requires d3dx9_38.dll beside the game; original launcher source remains untouched.")
           print("Applied GOG entrypoint handling and x86 LES decoding; left all Java sources untouched.")
           '@ | python -
           if ($LASTEXITCODE -ne 0) { throw "Minimal GOG compatibility preparation failed." }
@@ -266,6 +274,44 @@ jobs:
         env:
           FNV_EXTRA_D3DX_ROOTS: "0x08367641"
         run: build_gog_windows.bat "%GITHUB_WORKSPACE%\game"
+
+      - name: Retain native symbols for crash analysis
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = "Stop"
+          $roots = @("port/android/app/.cxx", "port/android/app/build")
+          $candidates = @()
+          foreach ($root in $roots) {
+            if (Test-Path $root) {
+              $candidates += Get-ChildItem -Path $root -Filter "libmain.so" -File -Recurse -ErrorAction SilentlyContinue
+            }
+          }
+          $candidates = $candidates | Sort-Object FullName -Unique
+          if (-not $candidates) {
+            Write-Warning "No libmain.so intermediate found; APK publication will continue without native symbols."
+            exit 0
+          }
+          New-Item -ItemType Directory -Force "native-symbols" | Out-Null
+          $index = 0
+          foreach ($file in $candidates) {
+            $index++
+            $dest = "native-symbols/$index"
+            New-Item -ItemType Directory -Force $dest | Out-Null
+            Copy-Item $file.FullName (Join-Path $dest "libmain.so")
+            Add-Content "native-symbols/paths.txt" ("{0} -> {1}" -f $dest, $file.FullName)
+          }
+          Compress-Archive -Path "native-symbols/*" -DestinationPath "native-symbols.zip" -Force
+          Write-Host ("Retained {0} libmain.so intermediate(s) for symbolization." -f $candidates.Count)
+
+      - name: Publish native crash symbols
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FNV-native-symbols
+          path: native-symbols.zip
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Verify original launcher and APK output
         shell: pwsh
