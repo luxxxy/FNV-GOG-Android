@@ -1,0 +1,371 @@
+/*
+ * Dedicated offline GalaxyWrp.dll compatibility layer for the GOG release
+ * of Fallout: New Vegas.
+ *
+ * GalaxyWrp exports a Steamworks-compatible API surface. This module
+ * registers those imports under GalaxyWrp.dll itself. It does not forward
+ * them into the generic Steam shim namespace or load any Windows Galaxy
+ * service. Online services are deliberately unavailable; identity and
+ * user-local storage calls have deterministic offline behavior.
+ */
+#include "rt.h"
+#include "game.h"
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <dirent.h>
+
+#define GOG_VTABLE_SLOTS 64
+#define GOG_CLOUD_FILES 64
+
+typedef struct {
+    const char *name;
+    uint32_t object;
+    const ShimFn *methods;
+    unsigned method_count;
+} GOGInterface;
+
+static uint32_t g_install_path;
+static uint32_t g_cloud_names[GOG_CLOUD_FILES];
+static uint32_t g_cloud_sizes[GOG_CLOUD_FILES];
+
+/* ---- Process-level Galaxy/Steamworks compatibility ---- */
+static void gog_api_init(CPU *c) { LOG("GalaxyWrp: offline GOG mode"); RETC(1); }
+static void gog_api_shutdown(CPU *c) { RETC(0); }
+static void gog_api_restart(CPU *c) { RETC(0); }
+static void gog_api_restart_if_needed(CPU *c) { RETC(0); }
+static void gog_api_running(CPU *c) { RETC(1); }
+static void gog_api_callbacks(CPU *c) { RETC(0); }
+static void gog_api_register_callback(CPU *c) { RETC(0); }
+static void gog_api_unregister_callback(CPU *c) { RETC(0); }
+static void gog_api_register_call_result(CPU *c) { RETC(0); }
+static void gog_api_unregister_call_result(CPU *c) { RETC(0); }
+static void gog_api_minidump_comment(CPU *c) { RETC(0); }
+static void gog_api_try_catch(CPU *c) { RETC(0); }
+static void gog_api_write_minidump(CPU *c) { RETC(0); }
+static void gog_api_pipe(CPU *c) { RETC(1); }
+static void gog_api_user(CPU *c) { RETC(1); }
+static void gog_api_install_path(CPU *c) {
+    if (!g_install_path) g_install_path = gstrdup(GAME_WIN_DIR);
+    RETC(g_install_path);
+}
+
+/* ---- ISteamUser ---- */
+static void gog_user_handle(CPU *c) { RET(1, 0); }
+static void gog_user_logged_on(CPU *c) { RET(1, 0); }
+/* A 64-bit CSteamID is returned in EDX:EAX on x86. */
+static void gog_user_steam_id(CPU *c) {
+    c->r[2] = 0x01100001u;
+    RET(1, 0);
+}
+static const ShimFn k_user_methods[] = {
+    gog_user_handle, gog_user_logged_on, gog_user_steam_id
+};
+
+/* ---- ISteamApps ---- */
+static void gog_apps_true(CPU *c) { RET(1, 0); }
+static void gog_apps_false(CPU *c) { RET(0, 0); }
+static void gog_apps_language(CPU *c) {
+    static uint32_t value;
+    if (!value) value = gstrdup("english");
+    RET(value, 0);
+}
+static void gog_apps_subscribed_app(CPU *c) { RET(1, 1); }
+static const ShimFn k_apps_methods[] = {
+    gog_apps_true, gog_apps_false, gog_apps_false, gog_apps_false,
+    gog_apps_language, gog_apps_language, gog_apps_subscribed_app
+};
+
+/* ---- ISteamUtils ---- */
+static void gog_utils_zero(CPU *c) { RET(0, 0); }
+static void gog_utils_universe(CPU *c) { RET(1, 0); }
+static void gog_utils_country(CPU *c) {
+    static uint32_t value;
+    if (!value) value = gstrdup("");
+    RET(value, 0);
+}
+static void gog_utils_battery(CPU *c) { RET(255, 0); }
+static void gog_utils_app_id(CPU *c) { RET(22380, 0); }
+static const ShimFn k_utils_methods[] = {
+    gog_utils_zero, gog_utils_zero, gog_utils_universe, gog_utils_zero,
+    gog_utils_country, NULL, NULL, gog_utils_zero, gog_utils_battery, gog_utils_app_id
+};
+
+/* ---- ISteamUserStats ---- */
+static void gog_stats_true(CPU *c) { RET(1, 0); }
+static void gog_stats_false1(CPU *c) { RET(0, 1); }
+static void gog_stats_false2(CPU *c) { RET(0, 2); }
+static void gog_stats_false3(CPU *c) { RET(0, 3); }
+static void gog_stats_false4(CPU *c) { RET(0, 4); }
+static void gog_stats_set_achievement(CPU *c) {
+    LOG("GalaxyWrp: local achievement %s", GSTR(ARG(0)));
+    RET(1, 1);
+}
+static void gog_stats_get_achievement(CPU *c) {
+    if (ARG(1)) M8(ARG(1)) = 0;
+    RET(1, 2);
+}
+static const ShimFn k_stats_methods[] = {
+    gog_stats_true, gog_stats_false2, gog_stats_false2, gog_stats_false2,
+    gog_stats_false2, gog_stats_false4, gog_stats_get_achievement,
+    gog_stats_set_achievement, gog_stats_false1, gog_stats_false3,
+    gog_stats_true, gog_stats_false1, gog_stats_false2, gog_stats_false3
+};
+
+/* ---- ISteamRemoteStorage: local-only files, no cloud/network dependency ---- */
+static void gog_cloud_path(const char *name, char *out, size_t capacity) {
+    char dir[700];
+    snprintf(dir, sizeof dir, "%s/gog-cloud", g_save_dir);
+    mkdir(dir, 0755);
+    size_t n = (size_t)snprintf(out, capacity, "%s/", dir);
+    for (const char *p = name ? name : ""; *p && n + 1 < capacity; ++p) {
+        char ch = *p;
+        out[n++] = (ch == '/' || ch == '\\' || ch == ':') ? '_' : ch;
+    }
+    out[n] = 0;
+}
+static void gog_rs_write(CPU *c) {
+    char path[1000];
+    gog_cloud_path(GSTR(ARG(0)), path, sizeof path);
+    FILE *f = fopen(path, "wb");
+    int ok = f && fwrite(MEM + ARG(1), 1, ARG(2), f) == ARG(2);
+    if (f) fclose(f);
+    RET(ok, 3);
+}
+static void gog_rs_read(CPU *c) {
+    char path[1000];
+    gog_cloud_path(GSTR(ARG(0)), path, sizeof path);
+    FILE *f = fopen(path, "rb");
+    size_t count = f ? fread(MEM + ARG(1), 1, ARG(2), f) : 0;
+    if (f) fclose(f);
+    RET((uint32_t)count, 3);
+}
+static void gog_rs_forget(CPU *c) { RET(1, 1); }
+static void gog_rs_delete(CPU *c) {
+    char path[1000];
+    gog_cloud_path(GSTR(ARG(0)), path, sizeof path);
+    RET(remove(path) == 0, 1);
+}
+static void gog_rs_share(CPU *c) { RET(0, 1); }
+static void gog_rs_sync_platforms(CPU *c) { RET(1, 2); }
+static void gog_rs_exists(CPU *c) {
+    char path[1000];
+    struct stat st;
+    gog_cloud_path(GSTR(ARG(0)), path, sizeof path);
+    RET(stat(path, &st) == 0, 1);
+}
+static void gog_rs_persisted(CPU *c) { gog_rs_exists(c); }
+static void gog_rs_size(CPU *c) {
+    char path[1000];
+    struct stat st;
+    gog_cloud_path(GSTR(ARG(0)), path, sizeof path);
+    RET(stat(path, &st) == 0 ? (uint32_t)st.st_size : 0, 1);
+}
+static void gog_rs_timestamp(CPU *c) {
+    char path[1000];
+    struct stat st;
+    gog_cloud_path(GSTR(ARG(0)), path, sizeof path);
+    int64_t value = stat(path, &st) == 0 ? (int64_t)st.st_mtime : 0;
+    c->r[2] = (uint32_t)((uint64_t)value >> 32);
+    RET((uint32_t)value, 1);
+}
+static void gog_rs_get_sync_platforms(CPU *c) { RET(0xFFFFFFFFu, 1); }
+static void gog_rs_count(CPU *c) {
+    char dir[700];
+    snprintf(dir, sizeof dir, "%s/gog-cloud", g_save_dir);
+    int count = 0;
+    DIR *d = opendir(dir);
+    struct dirent *entry;
+    while (d && count < GOG_CLOUD_FILES && (entry = readdir(d))) {
+        if (entry->d_name[0] == '.') continue;
+        char path[1000];
+        struct stat st;
+        snprintf(path, sizeof path, "%s/%s", dir, entry->d_name);
+        if (stat(path, &st) || !S_ISREG(st.st_mode)) continue;
+        if (!g_cloud_names[count]) g_cloud_names[count] = gmalloc(260);
+        snprintf(GSTR(g_cloud_names[count]), 260, "%s", entry->d_name);
+        g_cloud_sizes[count] = (uint32_t)st.st_size;
+        count++;
+    }
+    if (d) closedir(d);
+    for (int i = count; i < GOG_CLOUD_FILES; ++i) {
+        g_cloud_names[i] = 0;
+        g_cloud_sizes[i] = 0;
+    }
+    RET(count, 0);
+}
+static void gog_rs_name_and_size(CPU *c) {
+    uint32_t index = ARG(0);
+    if (index >= GOG_CLOUD_FILES || !g_cloud_names[index]) RET(0, 2);
+    if (ARG(1)) M32(ARG(1)) = g_cloud_sizes[index];
+    RET(g_cloud_names[index], 2);
+}
+static void gog_rs_quota(CPU *c) {
+    if (ARG(0)) M32(ARG(0)) = 100u << 20;
+    if (ARG(1)) M32(ARG(1)) = 100u << 20;
+    RET(1, 2);
+}
+static void gog_rs_cloud_disabled(CPU *c) { RET(0, 0); }
+static void gog_rs_set_cloud_disabled(CPU *c) { RET(0, 1); }
+static const ShimFn k_storage_methods[] = {
+    gog_rs_write, gog_rs_read, gog_rs_forget, gog_rs_delete, gog_rs_share,
+    gog_rs_sync_platforms, gog_rs_exists, gog_rs_persisted, gog_rs_size,
+    gog_rs_timestamp, gog_rs_get_sync_platforms, gog_rs_count,
+    gog_rs_name_and_size, gog_rs_quota, gog_rs_cloud_disabled,
+    gog_rs_cloud_disabled, gog_rs_set_cloud_disabled
+};
+
+/* ---- ISteamFriends: local identity, no network-backed friends ---- */
+static void gog_friends_name(CPU *c) {
+    static uint32_t value;
+    if (!value) value = gstrdup("Player");
+    RET(value, 0);
+}
+static void gog_friends_zero(CPU *c) { RET(0, 0); }
+static void gog_friends_zero1(CPU *c) { RET(0, 1); }
+static void gog_friends_zero2(CPU *c) { RET(0, 2); }
+static const ShimFn k_friends_methods[] = {
+    gog_friends_name, gog_friends_zero, gog_friends_zero1, gog_friends_zero2,
+    gog_friends_name
+};
+
+static GOGInterface g_interfaces[] = {
+    {"ISteamUser", 0, k_user_methods, sizeof(k_user_methods) / sizeof(k_user_methods[0])},
+    {"ISteamApps", 0, k_apps_methods, sizeof(k_apps_methods) / sizeof(k_apps_methods[0])},
+    {"ISteamUtils", 0, k_utils_methods, sizeof(k_utils_methods) / sizeof(k_utils_methods[0])},
+    {"ISteamUserStats", 0, k_stats_methods, sizeof(k_stats_methods) / sizeof(k_stats_methods[0])},
+    {"ISteamRemoteStorage", 0, k_storage_methods, sizeof(k_storage_methods) / sizeof(k_storage_methods[0])},
+    {"ISteamFriends", 0, k_friends_methods, sizeof(k_friends_methods) / sizeof(k_friends_methods[0])},
+    {"ISteamClient", 0, NULL, 0},
+    {"ISteamContentServer", 0, NULL, 0},
+    {"ISteamContentServerUtils", 0, NULL, 0},
+    {"ISteamGameServer", 0, NULL, 0},
+    {"ISteamGameServerUtils", 0, NULL, 0},
+    {"ISteamMasterServerUpdater", 0, NULL, 0},
+    {"ISteamMatchmaking", 0, NULL, 0},
+    {"ISteamMatchmakingServers", 0, NULL, 0},
+    {"ISteamNetworking", 0, NULL, 0}
+};
+
+static uint32_t gog_interface(unsigned index) {
+    if (index >= sizeof(g_interfaces) / sizeof(g_interfaces[0])) return 0;
+    GOGInterface *iface = &g_interfaces[index];
+    if (iface->object) return iface->object;
+    uint32_t vtable = gmalloc(GOG_VTABLE_SLOTS * 4);
+    for (unsigned i = 0; i < GOG_VTABLE_SLOTS; ++i) {
+        char *label = malloc(80);
+        if (!label) rt_fatal("GalaxyWrp: cannot allocate interface label");
+        snprintf(label, 80, "%s#%u", iface->name, i);
+        ShimFn fn = i < iface->method_count ? iface->methods[i] : NULL;
+        M32(vtable + i * 4) = rt_thunk(fn, label);
+    }
+    iface->object = gmalloc(4);
+    M32(iface->object) = vtable;
+    return iface->object;
+}
+
+/* ---- Steamworks-compatible interface factories ---- */
+static void gog_get_user(CPU *c) { RETC(gog_interface(0)); }
+static void gog_get_apps(CPU *c) { RETC(gog_interface(1)); }
+static void gog_get_utils(CPU *c) { RETC(gog_interface(2)); }
+static void gog_get_stats(CPU *c) { RETC(gog_interface(3)); }
+static void gog_get_storage(CPU *c) { RETC(gog_interface(4)); }
+static void gog_get_friends(CPU *c) { RETC(gog_interface(5)); }
+static void gog_get_client(CPU *c) { RETC(gog_interface(6)); }
+static void gog_get_content_server(CPU *c) { RETC(gog_interface(7)); }
+static void gog_get_content_server_utils(CPU *c) { RETC(gog_interface(8)); }
+static void gog_get_game_server(CPU *c) { RETC(gog_interface(9)); }
+static void gog_get_game_server_utils(CPU *c) { RETC(gog_interface(10)); }
+static void gog_get_master_updater(CPU *c) { RETC(gog_interface(11)); }
+static void gog_get_matchmaking(CPU *c) { RETC(gog_interface(12)); }
+static void gog_get_matchmaking_servers(CPU *c) { RETC(gog_interface(13)); }
+static void gog_get_networking(CPU *c) { RETC(gog_interface(14)); }
+
+/* ---- Server / legacy compatibility exports ---- */
+static void gog_server_true(CPU *c) { RETC(1); }
+static void gog_server_false(CPU *c) { RETC(0); }
+static void gog_server_steam_id(CPU *c) {
+    c->r[2] = 0x01100001u;
+    RETC(1);
+}
+static void gog_noop(CPU *c) { RETC(0); }
+
+/* Authoritative GalaxyWrp import allow-list, validated against FalloutNV.exe. */
+#define GOG_IMPORT(name, fn) {"GalaxyWrp.dll", name, fn},
+#define GOG_DATA(name) name,
+static const ShimDef g_gog_defs[] = {
+    GOG_IMPORT("GetHSteamPipe", gog_api_pipe)
+    GOG_IMPORT("GetHSteamUser", gog_api_user)
+    GOG_IMPORT("SteamAPI_GetHSteamPipe", gog_api_pipe)
+    GOG_IMPORT("SteamAPI_GetHSteamUser", gog_api_user)
+    GOG_IMPORT("SteamAPI_GetSteamInstallPath", gog_api_install_path)
+    GOG_IMPORT("SteamAPI_Init", gog_api_init)
+    GOG_IMPORT("SteamAPI_InitSafe", gog_api_init)
+    GOG_IMPORT("SteamAPI_IsSteamRunning", gog_api_running)
+    GOG_IMPORT("SteamAPI_RegisterCallResult", gog_api_register_call_result)
+    GOG_IMPORT("SteamAPI_RegisterCallback", gog_api_register_callback)
+    GOG_IMPORT("SteamAPI_RestartApp", gog_api_restart)
+    GOG_IMPORT("SteamAPI_RestartAppIfNecessary", gog_api_restart_if_needed)
+    GOG_IMPORT("SteamAPI_RunCallbacks", gog_api_callbacks)
+    GOG_IMPORT("SteamAPI_SetMiniDumpComment", gog_api_minidump_comment)
+    GOG_IMPORT("SteamAPI_SetTryCatchCallbacks", gog_api_try_catch)
+    GOG_IMPORT("SteamAPI_Shutdown", gog_api_shutdown)
+    GOG_IMPORT("SteamAPI_UnregisterCallResult", gog_api_unregister_call_result)
+    GOG_IMPORT("SteamAPI_UnregisterCallback", gog_api_unregister_callback)
+    GOG_IMPORT("SteamAPI_WriteMiniDump", gog_api_write_minidump)
+    GOG_IMPORT("SteamApps", gog_get_apps)
+    GOG_IMPORT("SteamClient", gog_get_client)
+    GOG_IMPORT("SteamContentServer", gog_get_content_server)
+    GOG_IMPORT("SteamContentServerUtils", gog_get_content_server_utils)
+    GOG_IMPORT("SteamContentServer_Init", gog_server_true)
+    GOG_IMPORT("SteamContentServer_RunCallbacks", gog_noop)
+    GOG_IMPORT("SteamContentServer_Shutdown", gog_noop)
+    GOG_IMPORT("SteamFriends", gog_get_friends)
+    GOG_IMPORT("SteamGameServer", gog_get_game_server)
+    GOG_IMPORT("SteamGameServerUtils", gog_get_game_server_utils)
+    GOG_IMPORT("SteamGameServer_BSecure", gog_server_true)
+    GOG_IMPORT("SteamGameServer_GetHSteamPipe", gog_api_pipe)
+    GOG_IMPORT("SteamGameServer_GetHSteamUser", gog_api_user)
+    GOG_IMPORT("SteamGameServer_GetIPCCallCount", gog_server_false)
+    GOG_IMPORT("SteamGameServer_GetSteamID", gog_server_steam_id)
+    GOG_IMPORT("SteamGameServer_Init", gog_server_true)
+    GOG_IMPORT("SteamGameServer_InitSafe", gog_server_true)
+    GOG_IMPORT("SteamGameServer_RunCallbacks", gog_noop)
+    GOG_IMPORT("SteamGameServer_Shutdown", gog_noop)
+    GOG_IMPORT("SteamMasterServerUpdater", gog_get_master_updater)
+    GOG_IMPORT("SteamMatchmaking", gog_get_matchmaking)
+    GOG_IMPORT("SteamMatchmakingServers", gog_get_matchmaking_servers)
+    GOG_IMPORT("SteamNetworking", gog_get_networking)
+    GOG_IMPORT("SteamRemoteStorage", gog_get_storage)
+    GOG_IMPORT("SteamUser", gog_get_user)
+    GOG_IMPORT("SteamUserStats", gog_get_stats)
+    GOG_IMPORT("SteamUtils", gog_get_utils)
+    GOG_IMPORT("Steam_GetHSteamUserCurrent", gog_api_user)
+    GOG_IMPORT("Steam_RegisterInterfaceFuncs", gog_noop)
+    GOG_IMPORT("Steam_RunCallbacks", gog_noop)
+    /* API spellings found in some GalaxyWrp builds. */
+    GOG_IMPORT("SteamApi_RestartAppIfNecessary", gog_api_restart_if_needed)
+    GOG_IMPORT("SteamApi_Init", gog_api_init)
+    GOG_IMPORT("SteamApi_Shutdown", gog_api_shutdown)
+    GOG_IMPORT("SteamApi_RunCallbacks", gog_api_callbacks)
+    GOG_IMPORT("SteamApi_RegisterCallback", gog_api_register_callback)
+    GOG_IMPORT("SteamApi_UnregisterCallback", gog_api_unregister_callback)
+    GOG_IMPORT("SteamApi_IsSteamRunning", gog_api_running)
+    {NULL, NULL, NULL}
+};
+static const char *const g_gog_data[] = {
+    GOG_DATA("g_pSteamClientGameServer")
+    NULL
+};
+#undef GOG_IMPORT
+#undef GOG_DATA
+
+void gog_compat_init(void) {
+    rt_register_shims(g_gog_defs);
+    for (unsigned i = 0; g_gog_data[i]; ++i) {
+        uint32_t slot = gmalloc(4);
+        M32(slot) = 0;
+        rt_register_data("GalaxyWrp.dll", g_gog_data[i], slot);
+    }
+    LOG("GalaxyWrp: registered dedicated GOG API handlers (offline/local mode)");
+}

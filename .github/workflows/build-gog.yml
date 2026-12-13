@@ -39,6 +39,8 @@ jobs:
             "android/app/src/main/java/com/tj/oblivion/LauncherActivity.java",
             "android/app/src/main/java/com/tj/oblivion/OblivionActivity.java",
             "android/app/src/main/java/org/libsdl/app/SDLAudioManager.java",
+            "runtime/shims.c",
+            "runtime/marvel_shims.c",
             "runtime/dsound.c",
             "runtime/modules.c",
             "runtime/platform_sdl.c",
@@ -203,38 +205,17 @@ jobs:
           python -m pip install capstone==5.0.9 pefile==2024.8.26 cryptography
           if ($LASTEXITCODE -ne 0) { throw "Native-generation dependencies failed to install." }
 
-      - name: Add only the GOG GalaxyWrp compatibility imports
+      - name: Stage dedicated GOG GalaxyWrp compatibility module
         shell: pwsh
         run: |
           python tools/prepare_gog_shims.py
-          if ($LASTEXITCODE -ne 0) { throw "Could not prepare GOG GalaxyWrp import aliases." }
+          if ($LASTEXITCODE -ne 0) { throw "Dedicated GOG compatibility staging failed." }
 
-      - name: Verify every static GalaxyWrp import is mapped
+      - name: Audit the exact GOG PE import and export graph
         shell: pwsh
         run: |
-          @'
-          import pefile
-          pe = pefile.PE("game/FalloutNV.exe")
-          source = open("port/runtime/marvel_shims.c", encoding="utf-8").read()
-          imports = []
-          for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
-              dll = (entry.dll or b"").decode("ascii", "replace").lower()
-              if dll != "galaxywrp.dll":
-                  continue
-              for imp in entry.imports:
-                  if imp.name is None:
-                      imports.append("#%d" % imp.ordinal)
-                  else:
-                      imports.append(imp.name.decode("ascii", "replace"))
-          if not imports:
-              raise SystemExit("No static GalaxyWrp imports were found in the selected GOG executable.")
-          missing = [name for name in imports if ('S("GalaxyWrp.dll", ' + name + ')') not in source]
-          if missing:
-              raise SystemExit("Missing GalaxyWrp shims: " + ", ".join(missing))
-          print("Validated %d static GalaxyWrp imports." % len(imports))
-          '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/verify_galaxy_imports.py"
-          python "$env:RUNNER_TEMP/verify_galaxy_imports.py"
-          if ($LASTEXITCODE -ne 0) { throw "GalaxyWrp import validation failed." }
+          python tools/gog_compat/audit.py --game game --report artifacts/gog-compat-audit.json
+          if ($LASTEXITCODE -ne 0) { throw "The GOG PE import/export audit failed." }
 
       - name: Restore native code generated for these exact GOG inputs
         id: native-cache-restore
@@ -243,7 +224,7 @@ jobs:
           path: |
             port/gen
             port/analysis
-          key: ${{ runner.os }}-fnv-gog-minimal-v9-${{ hashFiles('tools/regen_gen_gog.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
+          key: ${{ runner.os }}-fnv-gog-isolated-v10-${{ hashFiles('tools/regen_gen_gog.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
 
       - name: Generate the GOG executable and DirectX code with isolated upstream tooling
         timeout-minutes: 105
@@ -284,7 +265,7 @@ jobs:
           path: |
             port/gen
             port/analysis
-          key: ${{ runner.os }}-fnv-gog-minimal-v9-${{ hashFiles('tools/regen_gen_gog.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
+          key: ${{ runner.os }}-fnv-gog-isolated-v10-${{ hashFiles('tools/regen_gen_gog.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
 
       - name: Build the APK with the upstream Windows build script
         timeout-minutes: 30
@@ -299,13 +280,16 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          git -C port checkout -- runtime/marvel_shims.c
+          git -C port checkout -- runtime/shims.c
+          if (Test-Path "port/runtime/gog_compat.c") { Remove-Item -Force "port/runtime/gog_compat.c" }
           $expected = "e73d948d0f1c9d468c4a75cfb84883279cbe33da"
           if ((git -C port rev-parse HEAD).Trim() -ne $expected) { throw 'The upstream baseline changed during build.' }
           $protected = @(
             "android/app/src/main/java/com/tj/oblivion/LauncherActivity.java",
             "android/app/src/main/java/com/tj/oblivion/OblivionActivity.java",
             "android/app/src/main/java/org/libsdl/app/SDLAudioManager.java",
+            "runtime/shims.c",
+            "runtime/marvel_shims.c",
             "runtime/dsound.c",
             "runtime/modules.c",
             "runtime/platform_sdl.c",
@@ -322,6 +306,7 @@ jobs:
           $allowed = @("android/app/build.gradle", "runtime/game.h")
           $unexpected = @($changed | Where-Object { $_ -notin $allowed })
           if ($unexpected.Count -gt 0) { throw ("Unexpected upstream source changes: " + ($unexpected -join ", ")) }
+          if (Test-Path "port/runtime/gog_compat.c") { throw 'Temporary GOG runtime source was not removed.' }
           $apk = "port/Fallout-debug.apk"
           if (-not (Test-Path $apk)) { throw 'GOG APK was not produced.' }
           $apksigner = Join-Path $env:ANDROID_HOME 'build-tools/34.0.0/apksigner.bat'
@@ -341,6 +326,14 @@ jobs:
         with:
           name: Fallout-GOG-Android-APK
           path: port/Fallout-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Publish GOG compatibility audit
+        uses: actions/upload-artifact@v4
+        with:
+          name: FNV-GOG-Compatibility-Audit
+          path: artifacts/gog-compat-audit.json
           if-no-files-found: error
           retention-days: 7
 

@@ -1,99 +1,89 @@
 #!/usr/bin/env python3
-"""Add only GOG GalaxyWrp-to-offline-Steam import aliases.
-
-The workflow restores marvel_shims.c to the exact upstream blob after the APK
-has been compiled. No launcher or audio source is modified.
-"""
+"""Stage the dedicated GalaxyWrp compatibility source for the APK build."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 UPSTREAM_COMMIT = "e73d948d0f1c9d468c4a75cfb84883279cbe33da"
-PORT = Path("port")
-REL = "runtime/marvel_shims.c"
-
-ALIASES = (
-    'SHIM(SteamApi_RestartAppIfNecessary) { RETC(0); }',
-    'SHIM(SteamApi_Init) { LOG("SteamApi_Init: offline stub"); RETC(1); }',
-    'SHIM(SteamApi_Shutdown) { RETC(0); }',
-    'SHIM(SteamApi_RunCallbacks) { RETC(0); }',
-    'SHIM(SteamApi_RegisterCallback) { RETC(0); }',
-    'SHIM(SteamApi_UnregisterCallback) { RETC(0); }',
-    'SHIM(SteamApi_IsSteamRunning) { RETC(1); }',
-)
-ENTRIES = (
-    'S("GalaxyWrp.dll", SteamAPI_RestartAppIfNecessary)',
-    'S("GalaxyWrp.dll", SteamAPI_Init)',
-    'S("GalaxyWrp.dll", SteamAPI_Shutdown)',
-    'S("GalaxyWrp.dll", SteamAPI_RunCallbacks)',
-    'S("GalaxyWrp.dll", SteamAPI_RegisterCallback)',
-    'S("GalaxyWrp.dll", SteamAPI_UnregisterCallback)',
-    'S("GalaxyWrp.dll", SteamUser)',
-    'S("GalaxyWrp.dll", SteamApps)',
-    'S("GalaxyWrp.dll", SteamUtils)',
-    'S("GalaxyWrp.dll", SteamUserStats)',
-    'S("GalaxyWrp.dll", SteamRemoteStorage)',
-    'S("GalaxyWrp.dll", SteamFriends)',
-    'S("GalaxyWrp.dll", SteamAPI_IsSteamRunning)',
-    'S("GalaxyWrp.dll", SteamApi_RestartAppIfNecessary)',
-    'S("GalaxyWrp.dll", SteamApi_Init)',
-    'S("GalaxyWrp.dll", SteamApi_Shutdown)',
-    'S("GalaxyWrp.dll", SteamApi_RunCallbacks)',
-    'S("GalaxyWrp.dll", SteamApi_RegisterCallback)',
-    'S("GalaxyWrp.dll", SteamApi_UnregisterCallback)',
-    'S("GalaxyWrp.dll", SteamApi_IsSteamRunning)',
-)
+ROOT = Path(__file__).resolve().parents[1]
+PORT = ROOT / "port"
+SOURCE = ROOT / "tools/gog_compat/runtime/gog_compat.c"
+TARGET = PORT / "runtime/gog_compat.c"
+SHIMS = PORT / "runtime/shims.c"
 
 def git(*args: str) -> str:
-    return subprocess.check_output(
-        ["git", "-C", str(PORT), *args], text=True, encoding="utf-8"
-    ).strip()
+    return subprocess.check_output(["git", "-C", str(PORT), *args],
+                                   text=True, encoding="utf-8").strip()
 
 def main() -> None:
     if git("rev-parse", "HEAD") != UPSTREAM_COMMIT:
-        raise SystemExit("Unexpected upstream submodule revision.")
-    path = PORT / REL
-    source = path.read_text(encoding="utf-8")
-    baseline = git("rev-parse", f"HEAD:{REL}")
-    if git("hash-object", REL) != baseline:
-        raise SystemExit("marvel_shims.c is not at the pristine upstream version.")
+        raise SystemExit("Unexpected upstream Fallout Android revision.")
+    if not SOURCE.is_file():
+        raise SystemExit(f"Missing GOG compatibility source: {SOURCE}")
+    if TARGET.exists():
+        raise SystemExit("Refusing to overwrite staged runtime/gog_compat.c.")
 
-    function_anchor = 'SHIM(SteamAPI_IsSteamRunning) { RETC(1); }'
-    if source.count(function_anchor) != 1:
-        raise SystemExit("Could not uniquely locate the upstream Steam offline shim.")
-    new_functions = [
-        line for line in ALIASES
-        if line.split("(", 1)[1].split(")", 1)[0] not in source
-    ]
-    if new_functions:
-        source = source.replace(
-            function_anchor, function_anchor + "\n" + "\n".join(new_functions), 1
-        )
+    try:
+        import pefile
+    except ImportError as error:
+        raise SystemExit("pefile is required for exact GOG import validation.") from error
+    exe = ROOT / "game/FalloutNV.exe"
+    if not exe.is_file():
+        raise SystemExit("game/FalloutNV.exe is missing.")
 
-    entry_anchor = '    S("steam_api.dll", SteamAPI_RestartAppIfNecessary)'
-    if source.count(entry_anchor) != 1:
-        raise SystemExit("Could not uniquely locate the upstream Steam import table.")
-    missing_entries = [line for line in ENTRIES if line not in source]
-    if missing_entries:
-        source = source.replace(
-            entry_anchor,
-            entry_anchor + "\n    " + "\n    ".join(missing_entries),
-            1,
-        )
-    path.write_text(source, encoding="utf-8", newline="\n")
+    pe = pefile.PE(str(exe), fast_load=False)
+    if pe.FILE_HEADER.Machine != 0x014C or pe.OPTIONAL_HEADER.Magic != 0x10B:
+        raise SystemExit("The supplied FalloutNV.exe must be an x86 PE32 executable.")
 
-    for line in ALIASES:
-        if line not in source:
-            raise SystemExit(f"Missing GOG alias definition: {line}")
-    for line in ENTRIES:
-        if line not in source:
-            raise SystemExit(f"Missing GalaxyWrp import registration: {line}")
-    print(f"Added {len(ENTRIES)} GalaxyWrp import aliases to the temporary runtime build.")
-    print("No launcher or audio source is touched.")
+    table_source = SOURCE.read_text(encoding="utf-8")
+    handled = set(re.findall(r'GOG_IMPORT\(\s*"([^"]+)"\s*,', table_source))
+    data_exports = set(re.findall(r'GOG_DATA\(\s*"([^"]+)"\s*\)', table_source))
+    imports, ordinals = [], []
+    for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
+        if (entry.dll or b"").lower() != b"galaxywrp.dll":
+            continue
+        for item in entry.imports:
+            if item.name is None:
+                ordinals.append(int(item.ordinal))
+            else:
+                imports.append(item.name.decode("ascii", "strict"))
+    if not imports and not ordinals:
+        raise SystemExit("No static GalaxyWrp.dll imports were found in this executable.")
+    if ordinals:
+        raise SystemExit("Unmapped GalaxyWrp ordinal imports: " +
+                         ", ".join(str(x) for x in ordinals))
+    missing = sorted(set(imports) - handled - data_exports)
+    if missing:
+        raise SystemExit("Dedicated GOG handlers missing for: " + ", ".join(missing))
+
+    original = SHIMS.read_text(encoding="utf-8").replace("\r\n", "\n")
+    declaration = "#if defined(GAME_FALLOUTNV)\nvoid gog_compat_init(void);\n#endif\n\n"
+    anchor = "void rt_init_shims(void) {"
+    if original.count(anchor) != 1 or "gog_compat_init" in original:
+        raise SystemExit("Could not safely connect the dedicated GOG compatibility module.")
+    updated = original.replace(anchor, declaration + anchor, 1)
+    call_anchor = "    marvel_shims_init();"
+    if updated.count(call_anchor) != 1:
+        raise SystemExit("Could not locate the runtime shim initialization anchor.")
+    updated = updated.replace(
+        call_anchor,
+        call_anchor + "\n#if defined(GAME_FALLOUTNV)\n    gog_compat_init();\n#endif",
+        1,
+    )
+
+    TARGET.write_text(table_source, encoding="utf-8", newline="\n")
+    SHIMS.write_text(updated, encoding="utf-8", newline="\n")
+    if TARGET.read_text(encoding="utf-8") != SOURCE.read_text(encoding="utf-8"):
+        raise SystemExit("Staged GOG runtime source differs from the checked-in source.")
+    print("Staged dedicated GalaxyWrp.dll compatibility module.")
+    print("Validated static GalaxyWrp imports: " + ", ".join(sorted(set(imports))))
+    print(f"Dedicated handlers registered: {len(handled)}; data exports: {len(data_exports)}.")
+    print("Generic Steam shim table and launcher/audio sources were not changed.")
 
 if __name__ == "__main__":
     try:
         main()
     except (OSError, subprocess.CalledProcessError) as error:
-        print(f"GOG shim preparation failed: {error}", file=sys.stderr)
+        print(f"GOG compatibility staging failed: {error}", file=sys.stderr)
         raise
