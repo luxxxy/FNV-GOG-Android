@@ -61,7 +61,13 @@ def prepare_gradle(gog_sha1: str) -> None:
         "falloutnv: [pkg: 'com.tj.fallout.gog', app: 'Fallout',",
         "set side-by-side package ID without changing the app label",
     )
-    old_sha = "sha: 'd068f394521a67c6e74fe572f59bd1be71e855f3,6c5dcb6173c8509272f83bacfb5b11b664e00012', define: 'GAME_FALLOUTNV'],"
+    source = replace_once(
+        source,
+        "dlls: 'd3dx9_38.dll,binkw32.dll,libvorbis.dll,libvorbisfile.dll',",
+        "dlls: 'd3dx9_38.dll,binkw32.dll,libvorbis.dll,libvorbisfile.dll,GalaxyWrp.dll',",
+        "require the original GOG Galaxy wrapper in the selected game folder",
+    )
+    old_sha = "sha: 'd068f394521a67c6e74fe572f59bd1be71e855f3,6c5dcb6173c8509272f83bacfb5b11b664e00012', define: 'GAME_FALLOUTNV'],",
     new_sha = f"sha: '{gog_sha1}', define: 'GAME_FALLOUTNV'],"
     source = replace_once(
         source, old_sha, new_sha,
@@ -127,7 +133,7 @@ def main() -> None:
     gradle = read(PORT / "android/app/build.gradle")
     if "app: 'Fallout GOG'" in gradle:
         raise SystemExit("The upstream app label must remain 'Fallout'.")
-    if "d3dx9_38.dll,binkw32.dll,libvorbis.dll,libvorbisfile.dll" not in gradle:
+    if "d3dx9_38.dll,binkw32.dll,libvorbis.dll,libvorbisfile.dll,GalaxyWrp.dll" not in gradle:
         raise SystemExit("The upstream required-DLL validation list was changed.")
     print(f"Prepared com.tj.fallout.gog for exact GOG executable SHA-1 {gog_sha1}.")
     print("Launcher, game activity, SDL audio Java and native audio sources are unchanged.")
