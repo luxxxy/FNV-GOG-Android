@@ -13,7 +13,7 @@ if not exist "%GAME_DIR%\FalloutNV.exe" (
   echo ERROR: FalloutNV.exe was not found in "%GAME_DIR%".
   exit /b 1
 )
-for %%F in (d3dx9_38.dll binkw32.dll libvorbis.dll libvorbisfile.dll Galaxy.dll GalaxyWrp.dll) do (
+for %%F in (d3dx9_38.dll binkw32.dll libvorbis.dll libvorbisfile.dll) do (
   if not exist "%GAME_DIR%\%%F" (
     echo ERROR: %%F is missing from "%GAME_DIR%".
     exit /b 1
