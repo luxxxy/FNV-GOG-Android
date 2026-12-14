@@ -873,11 +873,9 @@ void gog_compat_init(void) {
     rt_register_shims(g_gog_defs);
     for (unsigned i = 0; g_gog_data[i]; ++i) {
         uint32_t slot = gmalloc(4);
-        /* GalaxyWrp exports this pointer as the server-side SteamClient
-           accessor. Keep it non-null and backed by our local offline client
-           interface, matching the pointer's actual ABI semantics. */
-        M32(slot) = !strcmp(g_gog_data[i], "g_pSteamClientGameServer")
-            ? gog_interface(6) : 0;
+        /* This is the game-server client global, not the regular client.
+           Leave it null until a game-server session is actually initialized. */
+        M32(slot) = 0;
         rt_register_data("GalaxyWrp.dll", g_gog_data[i], slot);
     }
     LOG("GalaxyWrp: registered dedicated GOG API handlers (offline/local mode)");
