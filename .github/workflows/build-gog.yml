@@ -23,7 +23,7 @@ jobs:
   validate-source:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout the clean source and upstream 0.10.3
+      - name: Checkout the clean source and upstream 0.10.4
         uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -78,7 +78,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
-      - name: Checkout clean adaptation and exact upstream 0.10.3
+      - name: Checkout clean adaptation and exact upstream 0.10.4
         uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -89,7 +89,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $expected = "e73d948d0f1c9d468c4a75cfb84883279cbe33da"
           $actual = (git -C port rev-parse HEAD).Trim()
-          if ($actual -ne $expected) { throw "Expected official Fallout Android 0.10.3 ($expected), found $actual." }
+          if ($actual -ne $expected) { throw "Expected official Fallout Android 0.10.4 ($expected), found $actual." }
           $protected = @(
             "android/app/src/main/java/com/tj/oblivion/LauncherActivity.java",
             "android/app/src/main/java/com/tj/oblivion/OblivionActivity.java",
@@ -116,7 +116,7 @@ jobs:
           foreach ($path in $legacy) {
             if (Test-Path $path) { throw "Legacy GOG compatibility code is forbidden in this clean branch: $path" }
           }
-          Write-Host "Verified exact upstream 0.10.3 and no legacy GOG shim implementation."
+          Write-Host "Verified exact upstream 0.10.4 and no legacy GOG shim implementation."
 
       - name: Restore persistent GOG APK signing key
         uses: actions/cache/restore@v4
@@ -327,16 +327,16 @@ jobs:
           python tools/stage_gog_runtime.py
           if ($LASTEXITCODE -ne 0) { throw "Could not stage the clean GOG runtime integration." }
 
-      - name: Build with the original 0.10.3 Windows build script
+      - name: Build with the original 0.10.4 Windows build script
         timeout-minutes: 45
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:FNV_KEYSTORE_PASSWORD = [IO.File]::ReadAllText($env:FNV_KEYSTORE_PASSWORD_FILE).Trim()
           & "$env:GITHUB_WORKSPACE\build_gog_windows.bat" "$env:GITHUB_WORKSPACE\game"
-          if ($LASTEXITCODE -ne 0) { throw "Official 0.10.3 APK build failed with exit code $LASTEXITCODE." }
+          if ($LASTEXITCODE -ne 0) { throw "Official 0.10.4 APK build failed with exit code $LASTEXITCODE." }
 
-      - name: Restore pristine 0.10.3 runtime sources and verify the build boundary
+      - name: Restore pristine 0.10.4 runtime sources and verify the build boundary
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -380,6 +380,7 @@ jobs:
           if (-not (Select-String -Path $manifest -SimpleMatch "package: name='com.tj.fallout.gog'" -Quiet)) { throw 'APK package ID is not com.tj.fallout.gog.' }
           if (-not (Select-String -Path $manifest -SimpleMatch "application-label:'Fallout'" -Quiet)) { throw 'APK app label differs from upstream.' }
           if ((Get-Item $apk).Length -lt 1000000) { throw 'APK is unexpectedly small.' }
+          if (-not (Select-String -Path $manifest -SimpleMatch "versionName='0.10.4-gog'" -Quiet)) { throw 'Incorrect GOG version.' }
           Write-Host $signature
           Write-Host "Verified package identity and pristine upstream launcher/audio/runtime files."
           Get-FileHash $apk -Algorithm SHA256
@@ -387,7 +388,7 @@ jobs:
       - name: Publish APK and PE audit report
         uses: actions/upload-artifact@v4
         with:
-          name: Fallout-GOG-Android-Clean-0.10.3
+          name: Fallout-GOG-Android-Clean-0.10.4
           path: |
             port/Fallout-debug.apk
             gog-pe-audit.json

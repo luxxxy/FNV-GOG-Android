@@ -42,7 +42,7 @@ def write(path: Path, text: str) -> None:
 
 def verify_baseline() -> dict[str, str]:
     if git("rev-parse", "HEAD") != UPSTREAM_COMMIT:
-        raise SystemExit("Port submodule is not official Fallout Android 0.10.3.")
+        raise SystemExit("Port submodule is not official Fallout Android 0.10.4.")
     hashes = {}
     for rel in PROTECTED:
         expected = git("rev-parse", f"HEAD:{rel}")
@@ -61,6 +61,26 @@ def prepare_gradle(exe_sha1: str) -> None:
         "falloutnv: [pkg: 'com.tj.fallout', app: 'Fallout',",
         "falloutnv: [pkg: 'com.tj.fallout.gog', app: 'Fallout',",
         "set a separate GOG application ID",
+    )
+    # GOG loads these original modules during startup. Check them before enabling Play.
+    source = replace_once(
+        source,
+        "dlls: 'd3dx9_38.dll,binkw32.dll,libvorbis.dll,libvorbisfile.dll'",
+        "dlls: 'd3dx9_38.dll,binkw32.dll,libvorbis.dll,libvorbisfile.dll,Galaxy.dll,GalaxyWrp.dll'",
+        "require both Galaxy modules in the selected folder",
+    )
+    source = replace_once(
+        source,
+        'versionName dual ? "0.1-dual" : "0.1"',
+        'versionName "0.10.4-gog"',
+        "identify the GOG build in Android settings",
+    )
+    # Use the port's existing x86 memory ordering option for the ARM64 build.
+    source = replace_once(
+        source,
+        '"-DPORT_GAME=" + g.define',
+        '"-DLB_STRICT_ORDER=ON", "-DPORT_GAME=" + g.define',
+        "enable strict ordering for translated game threads",
     )
     old_hashes = (
         "sha: 'd068f394521a67c6e74fe572f59bd1be71e855f3,"
@@ -138,8 +158,8 @@ def main() -> int:
     gradle = read(PORT / "android/app/build.gradle")
     if "app: 'Fallout GOG'" in gradle:
         raise SystemExit("The upstream app label must remain unchanged.")
-    if "d3dx9_38.dll,binkw32.dll,libvorbis.dll,libvorbisfile.dll" not in gradle:
-        raise SystemExit("The upstream required-game-file list must remain unchanged.")
+    if "d3dx9_38.dll,binkw32.dll,libvorbis.dll,libvorbisfile.dll,Galaxy.dll,GalaxyWrp.dll" not in gradle:
+        raise SystemExit("The launcher must require all six GOG build DLLs.")
 
     print(f"Prepared com.tj.fallout.gog for GOG executable SHA-1 {exe_sha1}.")
     print("Launcher, gameplay, audio and upstream runtime implementations remain unchanged.")
