@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Release tag containing the five uploaded GOG build files
+        description: Release tag containing the six uploaded GOG build files
         required: true
         default: gog-build-1
         type: string
@@ -98,7 +98,7 @@ jobs:
           path: ${{ runner.temp }}/fnv-gog-signing
           key: fnv-gog-signing-v2
 
-      - name: Download the five uploaded GOG build inputs
+      - name: Download the six uploaded GOG build inputs
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -110,8 +110,9 @@ jobs:
           gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "binkw32.dll" --dir game
           gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "libvorbis.dll" --dir game
           gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "libvorbisfile.dll" --dir game
+          gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "Galaxy.dll" --dir game
           gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "GalaxyWrp.dll" --dir game
-          foreach ($name in @("FalloutNV.exe", "binkw32.dll", "libvorbis.dll", "libvorbisfile.dll", "GalaxyWrp.dll")) {
+          foreach ($name in @("FalloutNV.exe", "binkw32.dll", "libvorbis.dll", "libvorbisfile.dll", "Galaxy.dll", "GalaxyWrp.dll")) {
             if (-not (Test-Path (Join-Path "game" $name))) { throw "Missing GOG input: $name" }
           }
 
@@ -226,7 +227,7 @@ jobs:
           path: |
             port/gen
             port/analysis
-          key: ${{ runner.os }}-fnv-gog-isolated-v11-${{ hashFiles('tools/regen_gen_gog.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll', 'game/GalaxyWrp.dll') }}
+          key: ${{ runner.os }}-fnv-gog-isolated-v12-${{ hashFiles('tools/regen_gen_gog.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll', 'game/Galaxy.dll', 'game/GalaxyWrp.dll') }}
           restore-keys: |
             ${{ runner.os }}-fnv-gog-minimal-v9-
 
@@ -242,12 +243,14 @@ jobs:
             "port/gen/bink_table.c",
             "port/gen/vorbis_table.c",
             "port/gen/vorbisf_table.c",
+            "port/gen/galaxy_table.c",
             "port/gen/galaxywrp_table.c",
             "port/analysis/functions.json",
             "port/analysis/functions_d3dx.json",
             "port/analysis/functions_bink.json",
             "port/analysis/functions_vorbis.json",
             "port/analysis/functions_vorbisf.json",
+            "port/analysis/functions_galaxy.json",
             "port/analysis/functions_galaxywrp.json"
           )
           $missing = @($required | Where-Object { -not (Test-Path $_) })
@@ -275,7 +278,7 @@ jobs:
           path: |
             port/gen
             port/analysis
-          key: ${{ runner.os }}-fnv-gog-isolated-v11-${{ hashFiles('tools/regen_gen_gog.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll', 'game/GalaxyWrp.dll') }}
+          key: ${{ runner.os }}-fnv-gog-isolated-v12-${{ hashFiles('tools/regen_gen_gog.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll', 'game/Galaxy.dll', 'game/GalaxyWrp.dll') }}
 
       - name: Build the APK with the upstream Windows build script
         timeout-minutes: 30
