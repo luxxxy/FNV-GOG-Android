@@ -50,6 +50,25 @@ jobs:
           test ! -e tools/gog_compat/runtime/gog_compat.c
           test ! -e tools/gog_compat/patches/gog_dsound_audio.inc
 
+      - name: Execute package preparation and temporary runtime staging
+        env:
+          FNV_GOG_SHA: 0000000000000000000000000000000000000000
+        run: |
+          python tools/prepare_gog_package.py
+          git -C port checkout -- android/app/build.gradle runtime/game.h
+
+          python tools/stage_gog_runtime.py
+          grep -q 'g_fn_table_galaxy' port/runtime/modules.c
+          grep -q 'g_fn_table_galaxywrp' port/runtime/modules.c
+          grep -q 'gog_registry_init' port/runtime/shims.c
+          test -f port/runtime/gog_registry.c
+
+          git -C port checkout -- runtime/modules.c runtime/shims.c
+          rm port/runtime/gog_registry.c
+          git -C port diff --exit-code -- \
+            android/app/build.gradle runtime/game.h \
+            runtime/modules.c runtime/shims.c
+
   build:
     needs: validate-source
     if: github.event_name == 'workflow_dispatch'
