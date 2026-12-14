@@ -77,14 +77,14 @@ def runtime_shim_keys() -> set[tuple[str, str]]:
             encoding="utf-8", errors="ignore"
         )
     )
-    source = "\\n".join(sources)
+    source = "\n".join(sources)
     result: set[tuple[str, str]] = set()
     for dll, symbol in re.findall(
-        r'\\{\\s*"([^"]+)"\\s*,\\s*"([^"]+)"\\s*,', source
+        r'\{\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,', source
     ):
         result.add((dll_key(dll), symbol.lower()))
     for dll, symbol in re.findall(
-        r'S\\(\\s*"([^"]+)"\\s*,\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*\\)', source
+        r'S\(\s*"([^"]+)"\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*\), source
     ):
         result.add((dll_key(dll), symbol.lower()))
     return result
