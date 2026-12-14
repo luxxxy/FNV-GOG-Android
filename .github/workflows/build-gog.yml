@@ -44,6 +44,19 @@ jobs:
             tools/gog_compat/runtime/gog_registry.c \
             tools/gog_compat/runtime/gog_kernel32.c
 
+      - name: Test WAV and MP3 output through the DirectSound mixer
+        run: |
+          set -eu
+          if ! command -v ffmpeg >/dev/null || ! ldconfig -p | grep 'libSDL2-2.0.so.0' >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg libsdl2-2.0-0
+          fi
+          python tools/audio/stage_audio.py
+          bash tools/audio/check_audio.sh
+          git -C port checkout -- runtime/dshow.c runtime/dsound.c runtime/oblivion_shims.c
+          rm port/runtime/nv_music.h port/runtime/dr_mp3.h
+          git -C port diff --exit-code
+
       - name: Ensure no legacy GOG implementation is tracked
         run: |
           test ! -e tools/prepare_gog_shims.py
@@ -96,6 +109,8 @@ jobs:
             "android/app/src/main/java/com/tj/oblivion/OblivionActivity.java",
             "android/app/src/main/java/org/libsdl/app/SDLAudioManager.java",
             "runtime/dsound.c",
+            "runtime/dshow.c",
+            "runtime/oblivion_shims.c",
             "runtime/modules.c",
             "runtime/kernel32.c",
             "runtime/platform_sdl.c",
@@ -333,6 +348,17 @@ jobs:
           python tools/stage_gog_runtime.py
           if ($LASTEXITCODE -ne 0) { throw "Could not stage the clean GOG runtime integration." }
 
+      - name: Check GOG audio callbacks and stage WAV and MP3 playback
+        shell: pwsh
+        run: |
+          foreach ($address in @('AF0400', '82F310', '82F3C0', '82F570')) {
+            if (-not (Select-String -Path port/gen/exe_table.c -SimpleMatch "0x${address}u," -Quiet)) {
+              throw "Missing GOG audio callback at $address"
+            }
+          }
+          python tools/audio/stage_audio.py
+          if ($LASTEXITCODE -ne 0) { throw 'Audio integration failed.' }
+
       - name: Build with the original 0.10.4 Windows build script
         timeout-minutes: 45
         shell: pwsh
@@ -346,7 +372,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          git -C port checkout -- runtime/modules.c runtime/shims.c
+          git -C port checkout -- runtime/modules.c runtime/shims.c runtime/dshow.c runtime/dsound.c runtime/oblivion_shims.c
+          Remove-Item -Force port/runtime/nv_music.h, port/runtime/dr_mp3.h
           $registry = "port/runtime/gog_registry.c"
           $kernel32 = "port/runtime/gog_kernel32.c"
           if (Test-Path $registry) { Remove-Item -Force $registry }
@@ -358,6 +385,8 @@ jobs:
             "android/app/src/main/java/com/tj/oblivion/OblivionActivity.java",
             "android/app/src/main/java/org/libsdl/app/SDLAudioManager.java",
             "runtime/dsound.c",
+            "runtime/dshow.c",
+            "runtime/oblivion_shims.c",
             "runtime/platform_sdl.c",
             "runtime/xaudio2.c",
             "runtime/marvel_shims.c",
@@ -387,7 +416,7 @@ jobs:
           if (-not (Select-String -Path $manifest -SimpleMatch "application-label:'Fallout'" -Quiet)) { throw 'APK app label differs from upstream.' }
           if ((Get-Item $apk).Length -lt 1000000) { throw 'APK is unexpectedly small.' }
           Write-Host $signature
-          Write-Host "Verified package identity and pristine upstream launcher/audio/runtime files."
+          Write-Host "Verified package identity, unchanged launcher and restored runtime files."
           Get-FileHash $apk -Algorithm SHA256
 
       - name: Publish APK and PE audit report

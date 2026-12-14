@@ -1,0 +1,303 @@
+diff --git a/runtime/dshow.c b/runtime/dshow.c
+index 1032a1f..150d8eb 100644
+--- a/runtime/dshow.c
++++ b/runtime/dshow.c
+@@ -1,17 +1,17 @@
+-/* A silent DirectShow filter graph (Fallout 3 music). The game builds a graph
+- * from its own source filter and drives it through IGraphBuilder,
+- * IMediaControl, IMediaPosition, IBasicAudio and IMediaEvent. Without a graph
+- * it retries every track and leaks a few event handles each time. This graph
+- * accepts everything and plays nothing: a track "lasts" DS_TRACK_SECONDS,
+- * then IMediaEvent reports EC_COMPLETE so the game moves to the next one. */
++/* GOG New Vegas DirectShow music. Preserve the upstream fallback timer
++ * for unrecognized filters and bad tracks so the game cannot spin on them. */
+ #include "hcom.h"
+ #include <string.h>
+ #include <time.h>
++#include "nv_music.h"
+ 
+ #define DS_TRACK_SECONDS 150.0
+ #define E_ABORT_ 0x80004004u
+ 
+-typedef struct {
++typedef struct Graph {
++    struct Graph *next;
++    Track *track;
++    unsigned views;     /* one per live COM interface, independent of AddRef */
+     int running;
+     double pos;        /* seconds played before the current run */
+     uint64_t run_ns;   /* when the current run started */
+@@ -19,12 +19,32 @@ typedef struct {
+     int32_t volume;
+ } Graph;
+ 
++static pthread_mutex_t music_lock = PTHREAD_MUTEX_INITIALIZER;
++static Graph *graphs;
++
++void nv_music_mix(float *out, int frames, int rate) {
++    /* Never hold up dialogue and effects for a seek on the game thread. */
++    if (pthread_mutex_trylock(&music_lock)) return;
++    for (Graph *g = graphs; g; g = g->next)
++        if (g->running && g->track)
++            track_mix(g->track, out, frames, rate, g->volume);
++    pthread_mutex_unlock(&music_lock);
++}
++
++static double g_duration(Graph *g) {
++    return g->track ? track_duration(g->track) : DS_TRACK_SECONDS;
++}
++
+ static uint64_t ds_now_ns(void) {
+     struct timespec ts;
+     clock_gettime(CLOCK_MONOTONIC, &ts);
+     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+ }
+ static double g_pos(Graph *g) {
++    if (g->track) {
++        Track *t = g->track;
++        return fmin(t->cursor, (double)t->frames) / t->mp3.sampleRate;
++    }
+     double p = g->pos + (g->running ? (double)(ds_now_ns() - g->run_ns) / 1e9 : 0.0);
+     return p > DS_TRACK_SECONDS ? DS_TRACK_SECONDS : p;
+ }
+@@ -52,7 +72,12 @@ static uint32_t ds_query(Graph *g, uint32_t iid) {
+     else if (guid_eq(iid, IID_IMediaPosition)) k = &k_mp;
+     else if (guid_eq(iid, IID_IBasicAudio)) k = &k_ba;
+     else if (guid_eq(iid, IID_IMediaEvent) || guid_eq(iid, IID_IMediaEventEx)) k = &k_me;
+-    return k ? hcom_new(k, g) : 0;
++    if (!k || !g) return 0;
++    uint32_t obj = hcom_new(k, g);
++    pthread_mutex_lock(&music_lock);
++    if (!g->views++) { g->next = graphs; graphs = g; }
++    pthread_mutex_unlock(&music_lock);
++    return obj;
+ }
+ 
+ /* IUnknown, shared by every interface */
+@@ -64,7 +89,18 @@ SHIM(ds_QueryInterface) {
+ SHIM(ds_AddRef) { RET(hcom_addref(ARG(0)), 1); }
+ SHIM(ds_Release) {
+     uint32_t left;
+-    hcom_release(ARG(0), &left);  /* the small Graph state is left behind */
++    Graph *g = G;
++    if (hcom_release(ARG(0), &left) && g) {
++        pthread_mutex_lock(&music_lock);
++        int last = --g->views == 0;
++        if (last) {
++            Graph **link = &graphs;
++            while (*link && *link != g) link = &(*link)->next;
++            if (*link) *link = g->next;
++        }
++        pthread_mutex_unlock(&music_lock);
++        if (last) { track_free(g->track); free(g); }
++    }
+     RET(left, 1);
+ }
+ /* stubs by stack argument count (this excluded) */
+@@ -83,9 +119,26 @@ SHIM(ds_zero1) { if (ARG(1)) M32(ARG(1)) = 0; RET(0, 2); }
+ #define DISPATCH shim_ds_zero1, shim_ds_ni3, shim_ds_ni5, shim_ds_ni8
+ 
+ /* IFilterGraph + IGraphBuilder */
++SHIM(ds_AddFilter) {
++    Graph *g = G;
++    Track *track = track_open(c, ARG(1));
++    if (track) {
++        pthread_mutex_lock(&music_lock);
++        Track *old = g->track;
++        g->track = track;
++        g->completed = 0;
++        pthread_mutex_unlock(&music_lock);
++        track_free(old);
++    } else {
++        static unsigned failures;
++        if (__atomic_fetch_add(&failures, 1, __ATOMIC_RELAXED) < 6)
++            LOG("audio: no MP3 for source filter %08x", ARG(1));
++    }
++    RET(0, 3);
++}
+ static const ShimFn k_gb_fns[] = {
+     shim_ds_QueryInterface, shim_ds_AddRef, shim_ds_Release,
+-    shim_ds_ok2 /* AddFilter */, shim_ds_ok1 /* RemoveFilter */, shim_ds_ni1 /* EnumFilters */,
++    shim_ds_AddFilter, shim_ds_ok1 /* RemoveFilter */, shim_ds_ni1 /* EnumFilters */,
+     shim_ds_ni2 /* FindFilterByName */, shim_ds_ok3 /* ConnectDirect */, shim_ds_ok1 /* Reconnect */,
+     shim_ds_ok1 /* Disconnect */, shim_ds_ok0 /* SetDefaultSyncSource */,
+     shim_ds_ok2 /* Connect */, shim_ds_ok1 /* Render */, shim_ds_ok2 /* RenderFile */,
+@@ -96,15 +149,24 @@ static const ShimFn k_gb_fns[] = {
+ /* IMediaControl */
+ SHIM(mc_Run) {
+     Graph *g = G;
++    pthread_mutex_lock(&music_lock);
+     if (!g->running) { g->running = 1; g->run_ns = ds_now_ns(); }
++    pthread_mutex_unlock(&music_lock);
+     RET(0, 1);
+ }
+ static void ds_halt(Graph *g) {
++    pthread_mutex_lock(&music_lock);
+     if (g->running) { g->pos = g_pos(g); g->running = 0; }
++    pthread_mutex_unlock(&music_lock);
+ }
+ SHIM(mc_Pause) { ds_halt(G); RET(0, 1); }
+ SHIM(mc_Stop) { ds_halt(G); RET(0, 1); }
+-SHIM(mc_GetState) { if (ARG(2)) M32(ARG(2)) = G->running ? 2 : 0; RET(0, 3); }
++SHIM(mc_GetState) {
++    pthread_mutex_lock(&music_lock);
++    if (ARG(2)) M32(ARG(2)) = G->running ? 2 : 0;
++    pthread_mutex_unlock(&music_lock);
++    RET(0, 3);
++}
+ static const ShimFn k_mc_fns[] = {
+     shim_ds_QueryInterface, shim_ds_AddRef, shim_ds_Release, DISPATCH,
+     shim_mc_Run, shim_mc_Pause, shim_mc_Stop, shim_mc_GetState, shim_ds_ok1 /* RenderFile */,
+@@ -119,17 +181,30 @@ static double arg_d(CPU *c, int n) {
+     memcpy(&v, MEM + c->r[4] + 4 + 4 * n, 8);
+     return v;
+ }
+-SHIM(mp_get_Duration) { put_d(ARG(1), DS_TRACK_SECONDS); RET(0, 2); }
++SHIM(mp_get_Duration) {
++    pthread_mutex_lock(&music_lock);
++    put_d(ARG(1), g_duration(G));
++    pthread_mutex_unlock(&music_lock);
++    RET(0, 2);
++}
+ SHIM(mp_put_CurrentPosition) {
+     Graph *g = G;
+     double p = arg_d(c, 1);
+-    g->pos = p < 0 ? 0 : p;
++    pthread_mutex_lock(&music_lock);
++    g->pos = p > 0 ? p : 0;
++    if (g->track) track_seek(g->track, g->pos);
+     g->run_ns = ds_now_ns();
+-    if (g->pos < DS_TRACK_SECONDS) g->completed = 0;
++    if (g->pos < g_duration(g)) g->completed = 0;
++    pthread_mutex_unlock(&music_lock);
+     RET(0, 3);
+ }
+-SHIM(mp_get_CurrentPosition) { put_d(ARG(1), g_pos(G)); RET(0, 2); }
+-SHIM(mp_get_StopTime) { put_d(ARG(1), DS_TRACK_SECONDS); RET(0, 2); }
++SHIM(mp_get_CurrentPosition) {
++    pthread_mutex_lock(&music_lock);
++    put_d(ARG(1), g_pos(G));
++    pthread_mutex_unlock(&music_lock);
++    RET(0, 2);
++}
++SHIM(mp_get_StopTime) { shim_mp_get_Duration(c); }
+ SHIM(mp_get_Rate) { put_d(ARG(1), 1.0); RET(0, 2); }
+ SHIM(mp_put_d) { RET(0, 3); }
+ SHIM(mp_get_zero) { put_d(ARG(1), 0.0); RET(0, 2); }
+@@ -142,8 +217,18 @@ static const ShimFn k_mp_fns[] = {
+ };
+ 
+ /* IBasicAudio */
+-SHIM(ba_put_Volume) { G->volume = (int32_t)ARG(1); RET(0, 2); }
+-SHIM(ba_get_Volume) { if (ARG(1)) M32(ARG(1)) = (uint32_t)G->volume; RET(0, 2); }
++SHIM(ba_put_Volume) {
++    pthread_mutex_lock(&music_lock);
++    G->volume = (int32_t)ARG(1);
++    pthread_mutex_unlock(&music_lock);
++    RET(0, 2);
++}
++SHIM(ba_get_Volume) {
++    pthread_mutex_lock(&music_lock);
++    if (ARG(1)) M32(ARG(1)) = (uint32_t)G->volume;
++    pthread_mutex_unlock(&music_lock);
++    RET(0, 2);
++}
+ static const ShimFn k_ba_fns[] = {
+     shim_ds_QueryInterface, shim_ds_AddRef, shim_ds_Release, DISPATCH,
+     shim_ba_put_Volume, shim_ba_get_Volume, shim_ds_ok1 /* put_Balance */, shim_ds_zero1 /* get_Balance */,
+@@ -152,8 +237,11 @@ static const ShimFn k_ba_fns[] = {
+ /* IMediaEvent(Ex) */
+ SHIM(me_GetEvent) {
+     Graph *g = G;
+-    if (!g->completed && g_pos(g) >= DS_TRACK_SECONDS) {
+-        g->completed = 1;
++    pthread_mutex_lock(&music_lock);
++    int complete = !g->completed && g_pos(g) >= g_duration(g);
++    if (complete) g->completed = 1;
++    pthread_mutex_unlock(&music_lock);
++    if (complete) {
+         if (ARG(1)) M32(ARG(1)) = 1; /* EC_COMPLETE */
+         if (ARG(2)) M32(ARG(2)) = 0;
+         if (ARG(3)) M32(ARG(3)) = 0;
+diff --git a/runtime/dsound.c b/runtime/dsound.c
+index f1c74e4..e57a010 100644
+--- a/runtime/dsound.c
++++ b/runtime/dsound.c
+@@ -112,6 +112,10 @@ static void mix_cb(void *ud, Uint8 *stream, int len) {
+         }
+     }
+     SDL_UnlockMutex(g_mix_lock);
++#ifdef GAME_FALLOUTNV
++    extern void nv_music_mix(float *out, int frames, int rate);
++    nv_music_mix(out, frames, MIX_RATE);
++#endif
+     for (int i = 0; i < 2 * frames; i++) {
+         if (out[i] > 1.0f) out[i] = 1.0f;
+         else if (out[i] < -1.0f) out[i] = -1.0f;
+diff --git a/runtime/oblivion_shims.c b/runtime/oblivion_shims.c
+index c158824..2fc4a99 100644
+--- a/runtime/oblivion_shims.c
++++ b/runtime/oblivion_shims.c
+@@ -40,6 +40,51 @@ static Mmio *mm_get(uint32_t h) {
+ 
+ static uint32_t rd32g(uint32_t a) { return M32(a); }
+ 
++#ifdef GAME_FALLOUTNV
++/* New Vegas supplies an MMIOPROC that resolves both archived and loose WAVs.
++ * Call it on the guest thread. Only the buffered WAV survives mmioOpenA. */
++enum { NV_MM_READ = 0, NV_MM_OPEN = 3, NV_MM_CLOSE = 4 };
++
++static int nv_read_exact(CPU *c, uint32_t proc, uint32_t io, uint32_t dst, uint32_t left) {
++    while (left) {
++        uint32_t n = rt_invoke(c, proc, 4, (uint32_t[]){io, NV_MM_READ, dst, left});
++        if (!n || n > left) return 0;
++        dst += n;
++        left -= n;
++    }
++    return 1;
++}
++
++static int nv_open_wave(CPU *c, Mmio *m, uint32_t name, uint32_t info, uint32_t flags) {
++    uint32_t proc = M32(info + 8);
++    uint32_t io = gmalloc(72 + 12), hdr = io + 72;
++    if (!io) return 0;
++    memcpy(MEM + io, MEM + info, 72);
++    M32(io) = flags;
++    if (rt_invoke(c, proc, 4, (uint32_t[]){io, NV_MM_OPEN, name, 0}) == 0) {
++        if (nv_read_exact(c, proc, io, hdr, 12) && M32(hdr) == FOURCC_RIFF &&
++            M32(hdr + 8) == 0x45564157u /* WAVE */) {
++            uint32_t size = M32(hdr + 4);
++            if (size >= 4 && size <= 64u * 1024 * 1024 - 8) {
++                uint32_t buf = gmalloc(size + 8);
++                if (buf && nv_read_exact(c, proc, io, buf + 12, size - 4)) {
++                    memcpy(MEM + buf, MEM + hdr, 12);
++                    m->buf = buf;
++                    m->size = size + 8;
++                    m->owned = 1;
++                } else if (buf) gfree(buf);
++            }
++        }
++        rt_invoke(c, proc, 4, (uint32_t[]){io, NV_MM_CLOSE, 0, 0});
++    }
++    gfree(io);
++    static unsigned counts[2];
++    if (__atomic_fetch_add(&counts[m->owned], 1, __ATOMIC_RELAXED) < 6)
++        LOG("audio: game WAV reader %s (%u bytes)", GSTR(name), m->size);
++    return m->owned;
++}
++#endif
++
+ /* (const char *name, MMIOINFO *info, DWORD flags) -> HMMIO */
+ SHIM(mmioOpenA) {
+     uint32_t name = ARG(0), info = ARG(1), flags = ARG(2);
+@@ -50,6 +95,10 @@ SHIM(mmioOpenA) {
+     } else if (!name) {                                    /* memory file */
+         if (!info || M32(info + 4) != FOURCC_MEM) err = MMIOERR_CANNOTOPEN;
+         else { m->buf = M32(info + 24); m->size = M32(info + 20); }
++#ifdef GAME_FALLOUTNV
++    } else if (info && M32(info + 8) && M32(info + 4) == 0x00564157u /* WAV */) {
++        if (!nv_open_wave(c, m, name, info, flags)) err = MMIOERR_CANNOTOPEN;
++#endif
+     } else {
+         char host[1024];
+         rt_host_path(GSTR(name), host, sizeof host);
