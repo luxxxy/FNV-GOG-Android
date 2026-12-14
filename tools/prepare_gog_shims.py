@@ -165,7 +165,7 @@ def main() -> None:
     SHIMS.write_text(updated, encoding="utf-8", newline="\n")
     if TARGET.read_text(encoding="utf-8") != SOURCE.read_text(encoding="utf-8"):
         raise SystemExit("Staged GOG runtime source differs from the checked-in source.")
-    print("Staged dedicated GalaxyWrp.dll offline compatibility module.")
+    print("Staged translated GalaxyWrp.dll and offline fallback import handlers.")
     print("Validated static GalaxyWrp imports: " + ", ".join(sorted(set(imports))))
     print(f"Dedicated GalaxyWrp handlers: {len(handled)}; data exports: {len(data_exports)}.")
     print("GOG ANSI registry imports found: " + ", ".join(sorted(required_registry & registry_imports)))
