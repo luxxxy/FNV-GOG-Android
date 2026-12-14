@@ -1,61 +1,62 @@
-# Fallout: New Vegas GOG Android build
+# Fallout: New Vegas — clean GOG Android build
 
-This repository builds the official ttom795/Fallout_Android port at the exact
-upstream commit e73d948d0f1c9d468c4a75cfb84883279cbe33da (release 0.10.3) with
-only the compatibility changes required by the GOG executable.
+This branch is based on the exact official Fallout Android 0.10.3 source revision:
 
-## Compatibility boundary
+`e73d948d0f1c9d468c4a75cfb84883279cbe33da`
 
-The shipped application keeps the upstream launcher, game activity, SDL audio
-Java code, DirectSound implementation, module loader and other audio sources
-byte-for-byte unchanged. The app label remains Fallout; the application ID is
-com.tj.fallout.gog so it installs alongside a normal upstream build. The
-launcher checks the SHA-1 of the exact GOG executable used to generate the
-native code.
+It provides a new GOG integration. It does not carry forward the previous hand-written GOG API emulator, GalaxyWrp-to-Steam aliases, custom audio backend, or translated-module experiment.
 
-The GOG-only changes are limited to:
-- the side-by-side package ID and matching private-data directory;
-- a SHA-1 allow-list entry for the exact FalloutNV.exe used by the build;
-- temporary function-discovery/lifting entry points for the GOG executable and
-  DirectX 9 module, with the upstream tools restored byte-for-byte immediately
-  after native generation;
-- temporary GalaxyWrp.dll import aliases to the existing offline Steam shims,
-  restored after APK compilation.
+## How GOG compatibility works
 
-Bink and Vorbis DLLs are generated with the upstream discovery and lifting
-algorithms. No audio backend, launcher screen, media library, or audio-related
-runtime source is patched.
+The original GOG `Galaxy.dll` and `GalaxyWrp.dll` are treated as the game’s real x86 PE modules. The unmodified 0.10.3 discovery and lifting tools recompile them into native Android code alongside FalloutNV.exe, D3DX, Bink and Vorbis.
 
-## Build inputs and installation
+At startup the guest loader registers the original modules in dependency order:
 
-The private gog-build-1 release contains the user's own:
-- FalloutNV.exe
-- binkw32.dll
-- libvorbis.dll
-- libvorbisfile.dll
+1. `Galaxy.dll`
+2. `GalaxyWrp.dll`
 
-The workflow obtains the matching 32-bit d3dx9_38.dll from Microsoft's
-DirectX June 2010 redistributable. The upstream launcher still requires this
-DLL in the selected game folder. It is published as the separate artifact
-Fallout-GOG-Required-D3DX9; place that file beside FalloutNV.exe in the game
-folder before selecting it. The launcher validation list is not weakened and
-no code copies files into the game folder.
+The game’s imports are resolved against the original GOG exports. No Steam API vtables are fabricated and no Galaxy function names are redirected to the port’s generic offline Steam functions.
 
-Install the APK artifact. It uses com.tj.fallout.gog and is signed with a
-persistent key so later builds can update it. Game saves remain in the
-selected game folder under port/save.
+The only new runtime shim is the Windows registry install-path response expected by the GOG installation. It is isolated in `tools/gog_compat/runtime/gog_registry.c` and returns the game’s virtual install folder. It does not modify the Android or Windows registry.
 
-## Validation
+The crash log showed that the game allocates `0x0D000000–0x0D800000`; therefore the two GOG modules are assigned `0x0E000000` and `0x0F000000`. The PE audit rejects overlaps and unsupported forwarded exports before code generation.
 
-Every build verifies:
-- the exact upstream submodule commit;
-- unchanged launcher/activity and SDL audio Java sources;
-- unchanged DirectSound, module-loading and SDL audio runtime sources;
-- exact restoration of the upstream function-discovery and lifting tools;
-- a complete Bink, Vorbis, VorbisFile, D3DX and executable code-generation output;
-- APK package ID, app label and signing certificate.
+## Preserved upstream code
 
-The build computes the GOG executable SHA-1 once and passes it directly to the preparation script before adding it to the workflow environment. This keeps the launcher hash check bound to the exact executable used for native generation.
+The official launcher, gameplay code, DirectSound implementation, SDL audio, graphics runtime and upstream discovery/lifting tools remain unchanged. The GOG registry layer and module-table entries are staged only for the build and are restored afterwards.
 
-A successful CI build proves the APK was generated and signed; runtime audio
-must still be confirmed on-device.
+No audio fixes, performance changes, launcher redesigns, gameplay patches or NVSE support are included.
+
+## Required files
+
+The private `gog-build-1` release must contain these six original files from the same GOG installation:
+
+- `FalloutNV.exe`
+- `Galaxy.dll`
+- `GalaxyWrp.dll`
+- `binkw32.dll`
+- `libvorbis.dll`
+- `libvorbisfile.dll`
+
+The workflow obtains the matching 32-bit `d3dx9_38.dll` from Microsoft's DirectX June 2010 redistributable.
+
+At runtime, keep all six GOG files and `d3dx9_38.dll` together in the selected game folder. The original Galaxy DLLs are required at runtime because the 0.10.3 PE loader loads their exports, imports and initialisation code.
+
+**The current `gog-build-1` release has only the first four files.** Add `Galaxy.dll` and `GalaxyWrp.dll` from the same GOG game folder before building this branch.
+
+## Build and verification
+
+The build performs these gates:
+
+- exact upstream 0.10.3 submodule commit check;
+- PE32 architecture and image-range checks for every input;
+- static validation of FalloutNV.exe → GalaxyWrp.dll → Galaxy.dll exports;
+- dependency load-order and forwarded-export checks;
+- native recompilation of the executable and all six DLL modules using unmodified upstream tools;
+- exact restoration of the upstream module loader and shim registry after APK compilation;
+- verification that the launcher and audio source files remain byte-identical to upstream;
+- APK package ID and signature verification.
+
+The output APK uses `com.tj.fallout.gog` so it can be installed alongside the original port. The app label remains `Fallout`.
+
+A successful build confirms that the PE modules were translated and the APK was packaged. It does not by itself prove every operating-system import used by Galaxy is supported at runtime; any unresolved external imports must be audited separately.
