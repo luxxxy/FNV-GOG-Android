@@ -124,12 +124,12 @@ def main() -> None:
     if original.count(anchor) != 1 or "gog_compat_init" in original:
         raise SystemExit("Could not safely connect the dedicated GOG compatibility module.")
     updated = original.replace(anchor, declaration + anchor, 1)
-    call_anchor = "    marvel_shims_init();"
-    if updated.count(call_anchor) != 1:
-        raise SystemExit("Could not locate the runtime shim initialization anchor.")
+    misc_anchor = "    misc_init();"
+    if updated.count(misc_anchor) != 1:
+        raise SystemExit("Could not locate the runtime misc initialization anchor.")
     updated = updated.replace(
-        call_anchor,
-        call_anchor + "\n#if defined(GAME_FALLOUTNV)\n    gog_compat_init();\n#endif",
+        misc_anchor,
+        "#if defined(GAME_FALLOUTNV)\n    gog_compat_init();\n#endif\n" + misc_anchor,
         1,
     )
 
