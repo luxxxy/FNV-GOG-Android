@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Audit the exact GOG PE import graph before native generation."""
+"""Audit the exact GOG PE import graph and its Android runtime coverage."""
 from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -9,6 +10,7 @@ from pathlib import Path
 import pefile
 
 ROOT = Path(__file__).resolve().parents[2]
+PORT = ROOT / "port"
 GOG_SOURCE = ROOT / "tools/gog_compat/runtime/gog_compat.c"
 INPUTS = ("FalloutNV.exe", "d3dx9_38.dll", "binkw32.dll",
           "libvorbis.dll", "libvorbisfile.dll")
@@ -35,17 +37,24 @@ def exports_of(pe):
             names.add(item.name.decode("ascii", "strict"))
     return names, ordinals
 
+def has_import(module, dll: str, symbol: str) -> bool:
+    return any(item["dll"].lower() == dll.lower() and item["symbol"] == symbol
+               for item in module["imports"])
+
+def source_has(path: Path, pattern: str) -> bool:
+    return re.search(pattern, path.read_text(encoding="utf-8"), re.MULTILINE) is not None
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--game", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     game = args.game.resolve()
-    source = GOG_SOURCE.read_text(encoding="utf-8")
-    registered = set(re.findall(r'GOG_IMPORT\(\s*"([^"]+)"\s*,', source))
-    registered_data = set(re.findall(r'GOG_DATA\(\s*"([^"]+)"\s*\)', source))
+    gog_source = GOG_SOURCE.read_text(encoding="utf-8")
+    registered = set(re.findall(r'GOG_IMPORT\(\s*"([^"]+)"\s*,', gog_source))
+    registered_data = set(re.findall(r'GOG_DATA\(\s*"([^"]+)"\s*\)', gog_source))
     registry_registered = set(re.findall(
-        r'\{"ADVAPI32\.dll",\s*"(RegOpenKeyExW|RegQueryValueExW)"\s*,', source
+        r'\{"ADVAPI32\.dll",\s*"(RegOpenKeyExW|RegQueryValueExW)"\s*,', gog_source
     ))
     module_pes, report_modules = {}, {}
     for filename in INPUTS:
@@ -89,10 +98,7 @@ def main() -> int:
             provider = providers.get(dll)
             if provider:
                 names, ordinals = exports_of(module_pes[provider])
-                if item["ordinal"]:
-                    valid = int(symbol[1:]) in ordinals
-                else:
-                    valid = symbol in names
+                valid = int(symbol[1:]) in ordinals if item["ordinal"] else symbol in names
                 if not valid:
                     errors.append(f"{display}: {dll}!{symbol} is not exported by the supplied {dll}")
                 else:
@@ -100,14 +106,67 @@ def main() -> int:
             else:
                 external.append({"from": display, **item})
 
+    # The GOG build must verify the whole audio chain, not merely Galaxy imports.
+    exe_report = report_modules["FalloutNV.exe"]
+    bink_report = report_modules["binkw32.dll"]
+    dsound_source = PORT / "runtime/dsound.c"
+    winmm_source = PORT / "runtime/misc.c"
+    mmio_source = PORT / "runtime/oblivion_shims.c"
+
+    if not has_import(exe_report, "DSOUND.dll", "#11"):
+        errors.append("FalloutNV.exe does not import the expected DirectSoundCreate8 ordinal #11")
+    if not has_import(exe_report, "binkw32.dll", "_BinkOpenDirectSound@4"):
+        errors.append("FalloutNV.exe does not import BinkOpenDirectSound")
+    if not has_import(bink_report, "winmm.dll", "waveOutOpen"):
+        errors.append("binkw32.dll has no waveOutOpen fallback import")
+
+    bink_waveout = ("waveOutOpen", "waveOutClose", "waveOutWrite",
+                    "waveOutPrepareHeader", "waveOutUnprepareHeader",
+                    "waveOutReset", "waveOutPause", "waveOutRestart",
+                    "waveOutSetVolume")
+    for symbol in bink_waveout:
+        if not has_import(bink_report, "winmm.dll", symbol):
+            errors.append(f"binkw32.dll is missing expected WINMM.dll!{symbol} import")
+    mmio_functions = ("mmioOpenA", "mmioClose", "mmioRead", "mmioDescend",
+                       "mmioAscend", "mmioGetInfo", "mmioAdvance")
+    for symbol in mmio_functions:
+        if not has_import(exe_report, "winmm.dll", symbol):
+            errors.append(f"FalloutNV.exe is missing expected WINMM.dll!{symbol} audio-file import")
+
+    if not source_has(dsound_source, r'\{"DSOUND\.dll",\s*"#11",\s*shim_DirectSoundCreate8\}'):
+        errors.append("Runtime does not bind DSOUND.dll ordinal #11 to DirectSoundCreate8")
+    if not source_has(dsound_source, r"AUDIO_S16SYS"):
+        errors.append("GOG DirectSound backend is not configured for signed-16-bit PCM")
+    if not source_has(dsound_source, r"SDL_AUDIO_ALLOW_FREQUENCY_CHANGE"):
+        errors.append("GOG DirectSound backend does not allow Android sample-rate negotiation")
+    if not source_has(dsound_source, r"g_mix_rate\s*=\s*\(unsigned\)have\.freq"):
+        errors.append("GOG DirectSound mixer does not adapt to the opened Android sample rate")
+    if not source_has(dsound_source, r"gog-audio: opened Android PCM16 stereo output"):
+        errors.append("GOG DirectSound backend lacks a positive device-open diagnostic")
+    if not source_has(dsound_source, r"gog-audio: PCM16 device open failed"):
+        errors.append("GOG DirectSound backend lacks a device-open failure diagnostic")
+    if not source_has(winmm_source, r'SHIM\(waveOutOpen\)\s*\{\s*RET\(6,\s*6\);'):
+        errors.append("WINMM waveOutOpen must report no waveOut device so Bink falls back to DirectSound")
+    if not source_has(mmio_source, r'\{"WINMM\.dll",\s*"mmioGetInfo",\s*shim_mmioGetInfo\}'):
+        errors.append("Runtime is missing the MMIO buffered WAV-reading shim")
+
+    audio_report = {
+        "game_directsound_ordinal_11": has_import(exe_report, "DSOUND.dll", "#11"),
+        "game_bink_directsound_entry": has_import(exe_report, "binkw32.dll", "_BinkOpenDirectSound@4"),
+        "bink_waveout_fallback_import": has_import(bink_report, "winmm.dll", "waveOutOpen"),
+        "bink_waveout_imports_checked": list(bink_waveout),
+        "game_mmio_wav_imports_checked": list(mmio_functions),
+        "android_output": "PCM16 stereo; negotiated sample rate; runtime open diagnostics",
+    }
     report = {
-        "schema": 1,
+        "schema": 2,
         "executable_sha256": report_modules["FalloutNV.exe"]["sha256"],
         "modules": report_modules,
         "galaxywrp_imports": galaxy_imports,
         "gog_registry_imports": registry_imports,
         "recompiled_module_edges": internal_edges,
         "external_runtime_imports": external,
+        "audio_compatibility": audio_report,
         "errors": errors,
     }
     args.report.parent.mkdir(parents=True, exist_ok=True)
@@ -119,10 +178,12 @@ def main() -> int:
     for item in galaxy_imports:
         print(f"    {item['from']}: {item['symbol']}")
     print(f"  GOG install-path registry imports: {len(registry_imports)}")
-    for item in registry_imports:
-        print(f"    {item['from']}: {item['symbol']}")
     print(f"  Recompiled DLL dependency edges: {len(internal_edges)}")
     print(f"  External Windows/runtime imports: {len(external)}")
+    print("  Audio coverage:")
+    print(f"    DSOUND ordinal #11: {audio_report['game_directsound_ordinal_11']}")
+    print(f"    Bink DirectSound callback import: {audio_report['game_bink_directsound_entry']}")
+    print("    Android output path: " + audio_report["android_output"])
     if errors:
         print("Audit failures:")
         for error in errors:
