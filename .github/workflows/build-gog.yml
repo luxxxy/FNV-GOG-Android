@@ -52,7 +52,7 @@ jobs:
 
       - name: Execute package preparation and temporary runtime staging
         env:
-          FNV_GOG_SHA: 0000000000000000000000000000000000000000
+          FNV_GOG_SHA: '0000000000000000000000000000000000000000'
         run: |
           python tools/prepare_gog_package.py
           git -C port checkout -- android/app/build.gradle runtime/game.h
