@@ -36,12 +36,13 @@ jobs:
             tools/stage_gog_runtime.py \
             tools/prepare_gog_package.py
 
-      - name: Compile-check the standalone GOG registry shim
+      - name: Compile-check the standalone GOG runtime shims
         run: |
           gcc -std=gnu11 -fsyntax-only \
             -DGAME_FALLOUTNV -DGAME_FALLOUT3 \
             -I port/runtime \
-            tools/gog_compat/runtime/gog_registry.c
+            tools/gog_compat/runtime/gog_registry.c \
+            tools/gog_compat/runtime/gog_kernel32.c
 
       - name: Ensure no legacy GOG implementation is tracked
         run: |
@@ -61,10 +62,12 @@ jobs:
           grep -q 'g_fn_table_galaxy' port/runtime/modules.c
           grep -q 'g_fn_table_galaxywrp' port/runtime/modules.c
           grep -q 'gog_registry_init' port/runtime/shims.c
+          grep -q 'gog_kernel32_init' port/runtime/shims.c
           test -f port/runtime/gog_registry.c
+          test -f port/runtime/gog_kernel32.c
 
           git -C port checkout -- runtime/modules.c runtime/shims.c
-          rm port/runtime/gog_registry.c
+          rm port/runtime/gog_registry.c port/runtime/gog_kernel32.c
           git -C port diff --exit-code -- \
             android/app/build.gradle runtime/game.h \
             runtime/modules.c runtime/shims.c
@@ -93,6 +96,7 @@ jobs:
             "android/app/src/main/java/org/libsdl/app/SDLAudioManager.java",
             "runtime/dsound.c",
             "runtime/modules.c",
+            "runtime/kernel32.c",
             "runtime/platform_sdl.c",
             "runtime/xaudio2.c",
             "runtime/marvel_shims.c",
@@ -317,7 +321,7 @@ jobs:
             port/analysis
           key: windows-fnv-gog-original-modules-v1-${{ hashFiles('tools/regen_gen_gog_modules.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll', 'game/Galaxy.dll', 'game/GalaxyWrp.dll') }}
 
-      - name: Stage the fresh GOG registry handler and original Galaxy modules
+      - name: Stage the fresh GOG registry and timing shims plus original Galaxy modules
         shell: pwsh
         run: |
           python tools/stage_gog_runtime.py
@@ -338,7 +342,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           git -C port checkout -- runtime/modules.c runtime/shims.c
           $registry = "port/runtime/gog_registry.c"
+          $kernel32 = "port/runtime/gog_kernel32.c"
           if (Test-Path $registry) { Remove-Item -Force $registry }
+          if (Test-Path $kernel32) { Remove-Item -Force $kernel32 }
           $expected = "e73d948d0f1c9d468c4a75cfb84883279cbe33da"
           if ((git -C port rev-parse HEAD).Trim() -ne $expected) { throw 'The upstream baseline changed during build.' }
           $protected = @(
@@ -350,6 +356,7 @@ jobs:
             "runtime/xaudio2.c",
             "runtime/marvel_shims.c",
             "runtime/modules.c",
+            "runtime/kernel32.c",
             "runtime/shims.c"
           )
           foreach ($path in $protected) {
@@ -357,7 +364,8 @@ jobs:
             $work = (git -C port hash-object $path).Trim()
             if ($base -ne $work) { throw "Upstream source was not restored byte-for-byte: $path" }
           }
-          if (Test-Path $registry) { throw "Temporary GOG source remains in the upstream tree." }
+          if (Test-Path $registry) { throw "Temporary GOG registry source remains in the upstream tree." }
+          if (Test-Path $kernel32) { throw "Temporary GOG KERNEL32 source remains in the upstream tree." }
           $changed = @(git -C port diff --name-only)
           $allowed = @("android/app/build.gradle", "runtime/game.h")
           $unexpected = @($changed | Where-Object { $_ -notin $allowed })

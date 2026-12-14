@@ -14,6 +14,8 @@ MODULES = PORT / "runtime/modules.c"
 SHIMS = PORT / "runtime/shims.c"
 REGISTRY_SOURCE = ROOT / "tools/gog_compat/runtime/gog_registry.c"
 REGISTRY_TARGET = PORT / "runtime/gog_registry.c"
+KERNEL32_SOURCE = ROOT / "tools/gog_compat/runtime/gog_kernel32.c"
+KERNEL32_TARGET = PORT / "runtime/gog_kernel32.c"
 
 
 def git(*args: str) -> str:
@@ -89,26 +91,33 @@ def stage_registry() -> None:
     verify_pristine(SHIMS)
     if not REGISTRY_SOURCE.is_file():
         raise SystemExit(f"Fresh GOG registry implementation is missing: {REGISTRY_SOURCE}")
-    if REGISTRY_TARGET.exists():
-        raise SystemExit("A staged GOG registry source already exists.")
+    if not KERNEL32_SOURCE.is_file():
+        raise SystemExit(f"Fresh GOG KERNEL32 implementation is missing: {KERNEL32_SOURCE}")
+    if REGISTRY_TARGET.exists() or KERNEL32_TARGET.exists():
+        raise SystemExit("A temporary GOG runtime source already exists.")
     source = SHIMS.read_text(encoding="utf-8").replace("\r\n", "\n")
-    prototype = "#if defined(GAME_FALLOUTNV)\nvoid gog_registry_init(void);\n#endif\n\n"
+    prototype = ("#if defined(GAME_FALLOUTNV)\n"
+                 "void gog_registry_init(void);\n"
+                 "void gog_kernel32_init(void);\n"
+                 "#endif\n\n")
     source = replace_once(
         source,
         "void rt_init_shims(void) {",
         prototype + "void rt_init_shims(void) {",
-        "declare the new standalone GOG registry layer",
+        "declare the new standalone GOG registry and KERNEL32 layers",
     )
     source = replace_once(
         source,
         "void rt_init_shims(void) {\n",
         "void rt_init_shims(void) {\n"
         "#if defined(GAME_FALLOUTNV)\n"
+        "    gog_kernel32_init();\n"
         "    gog_registry_init();\n"
         "#endif\n",
-        "register the new GOG registry layer before generic registry shims",
+        "register the GOG timing and registry shims before generic runtime shims",
     )
     REGISTRY_TARGET.write_bytes(REGISTRY_SOURCE.read_bytes())
+    KERNEL32_TARGET.write_bytes(KERNEL32_SOURCE.read_bytes())
     SHIMS.write_text(source, encoding="utf-8", newline="\n")
 
 
@@ -122,11 +131,14 @@ def main() -> int:
         stage_registry()
     except Exception:
         # Keep the source tree recoverable if the second part fails.
-        subprocess.run(["git", "-C", str(PORT), "checkout", "--", "runtime/modules.c"],
+        subprocess.run(["git", "-C", str(PORT), "checkout", "--", "runtime/modules.c", "runtime/shims.c"],
                        check=False)
+        for target in (REGISTRY_TARGET, KERNEL32_TARGET):
+            if target.exists():
+                target.unlink()
         raise
     print("Staged original Galaxy.dll and GalaxyWrp.dll as native guest modules.")
-    print("Staged only the new standalone GOG install-path registry implementation.")
+    print("Staged standalone GOG install-path and GetTickCount64 compatibility only.")
     print("No legacy GOG shim aliases or custom audio code are used.")
     return 0
 

@@ -72,11 +72,11 @@ def runtime_shim_keys() -> set[tuple[str, str]]:
     runtime = PORT / "runtime"
     for path in (*runtime.glob("*.c"), *runtime.glob("*.cpp")):
         sources.append(path.read_text(encoding="utf-8", errors="ignore"))
-    sources.append(
-        (ROOT / "tools/gog_compat/runtime/gog_registry.c").read_text(
-            encoding="utf-8", errors="ignore"
-        )
-    )
+    for path in (
+        ROOT / "tools/gog_compat/runtime/gog_registry.c",
+        ROOT / "tools/gog_compat/runtime/gog_kernel32.c",
+    ):
+        sources.append(path.read_text(encoding="utf-8", errors="ignore"))
     source = "\n".join(sources)
     result: set[tuple[str, str]] = set()
     direct_pattern = r'\{\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,'
@@ -193,6 +193,8 @@ def main() -> int:
 
     native_dlls = {filename.lower() for filename, _, _ in MODULES}
     registered_shims = runtime_shim_keys()
+    if ("kernel32", "gettickcount64") not in registered_shims:
+        errors.append("GOG runtime is missing its KERNEL32!GetTickCount64 compatibility shim")
     unmapped_external = []
     for filename, module in modules.items():
         for item in module["imports"]:
