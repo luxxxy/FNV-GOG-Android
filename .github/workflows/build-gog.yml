@@ -1,6 +1,9 @@
 name: Build clean GOG Fallout New Vegas Android APK
 
 on:
+  push:
+    branches:
+      - gog-compat-0.10.3-from-scratch
   workflow_dispatch:
     inputs:
       release_tag:
@@ -17,7 +20,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  validate-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the clean source and upstream 0.10.3
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Compile-check all new Python tooling
+        run: |
+          python -m py_compile \
+            tools/audit_gog_modules.py \
+            tools/regen_gen_gog_modules.py \
+            tools/stage_gog_runtime.py \
+            tools/prepare_gog_package.py
+
+      - name: Compile-check the standalone GOG registry shim
+        run: |
+          gcc -std=gnu11 -fsyntax-only \
+            -DGAME_FALLOUTNV -DGAME_FALLOUT3 \
+            -I port/runtime \
+            tools/gog_compat/runtime/gog_registry.c
+
+      - name: Ensure no legacy GOG implementation is tracked
+        run: |
+          test ! -e tools/prepare_gog_shims.py
+          test ! -e tools/regen_gen_gog.py
+          test ! -e tools/gog_compat/runtime/gog_compat.c
+          test ! -e tools/gog_compat/patches/gog_dsound_audio.inc
+
   build:
+    needs: validate-source
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
