@@ -28,6 +28,10 @@ typedef struct {
 static uint32_t g_install_path;
 static uint32_t g_cloud_names[GOG_CLOUD_FILES];
 static uint32_t g_cloud_sizes[GOG_CLOUD_FILES];
+static uint32_t g_empty_string_value;
+static uint32_t g_english_string_value;
+static uint32_t g_local_persona_name;
+static pthread_mutex_t g_gog_state_lock = PTHREAD_MUTEX_INITIALIZER;
 
 
 /* ---- GOG FalloutNV install-path registry compatibility ----
@@ -139,8 +143,17 @@ static void gog_ret64(CPU *c, uint64_t value, unsigned pop_dwords) {
 #define GOG_RET64(value, count) do { gog_ret64(c, (uint64_t)(value), (count)); return; } while (0)
 
 static uint32_t gog_empty_string(void) {
-    static uint32_t value;
-    if (!value) value = gstrdup("");
+    pthread_mutex_lock(&g_gog_state_lock);
+    if (!g_empty_string_value) g_empty_string_value = gstrdup("");
+    uint32_t value = g_empty_string_value;
+    pthread_mutex_unlock(&g_gog_state_lock);
+    return value;
+}
+static uint32_t gog_english_string(void) {
+    pthread_mutex_lock(&g_gog_state_lock);
+    if (!g_english_string_value) g_english_string_value = gstrdup("english");
+    uint32_t value = g_english_string_value;
+    pthread_mutex_unlock(&g_gog_state_lock);
     return value;
 }
 
@@ -222,11 +235,7 @@ static int gog_known_app(uint32_t app) {
 }
 static void gog_apps_true(CPU *c) { RET(1, 0); }
 static void gog_apps_false(CPU *c) { RET(0, 0); }
-static void gog_apps_language(CPU *c) {
-    static uint32_t value;
-    if (!value) value = gstrdup("english");
-    RET(value, 0);
-}
+static void gog_apps_language(CPU *c) { RET(gog_english_string(), 0); }
 static void gog_apps_subscribed_app(CPU *c) { RET(gog_known_app(ARG(0)), 1); }
 static void gog_apps_dlc_installed(CPU *c) { RET(ARG(0) == 22380 ? 0 : gog_known_app(ARG(0)), 1); }
 static void gog_apps_earliest_purchase(CPU *c) { RET(0, 1); }
@@ -514,14 +523,18 @@ static const ShimFn k_storage_methods[] = {
 };
 
 /* ---- ISteamFriends: SteamFriends009 vtable, deterministic offline identity ---- */
-static uint32_t g_local_persona_name;
 static void gog_friends_name(CPU *c) {
+    pthread_mutex_lock(&g_gog_state_lock);
     if (!g_local_persona_name) g_local_persona_name = gstrdup("Player");
-    RET(g_local_persona_name, 0);
+    uint32_t value = g_local_persona_name;
+    pthread_mutex_unlock(&g_gog_state_lock);
+    RET(value, 0);
 }
 static void gog_friends_set_name(CPU *c) {
     const char *name = GSTR(ARG(0));
+    pthread_mutex_lock(&g_gog_state_lock);
     g_local_persona_name = gstrdup(name ? name : "Player");
+    pthread_mutex_unlock(&g_gog_state_lock);
     RET(0, 1);
 }
 static void gog_friends_state(CPU *c) { RET(0, 0); }
@@ -685,8 +698,13 @@ static GOGInterface g_interfaces[] = {
 
 static uint32_t gog_interface(unsigned index) {
     if (index >= sizeof(g_interfaces) / sizeof(g_interfaces[0])) return 0;
+    pthread_mutex_lock(&g_gog_state_lock);
     GOGInterface *iface = &g_interfaces[index];
-    if (iface->object) return iface->object;
+    if (iface->object) {
+        uint32_t object = iface->object;
+        pthread_mutex_unlock(&g_gog_state_lock);
+        return object;
+    }
     uint32_t vtable = gmalloc(GOG_VTABLE_SLOTS * 4);
     for (unsigned i = 0; i < GOG_VTABLE_SLOTS; ++i) {
         char *label = malloc(80);
@@ -697,7 +715,9 @@ static uint32_t gog_interface(unsigned index) {
     }
     iface->object = gmalloc(4);
     M32(iface->object) = vtable;
-    return iface->object;
+    uint32_t object = iface->object;
+    pthread_mutex_unlock(&g_gog_state_lock);
+    return object;
 }
 
 /* ---- Steamworks-compatible interface factories ---- */
