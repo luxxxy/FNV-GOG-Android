@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Release containing FalloutNV.exe, Galaxy.dll, GalaxyWrp.dll, Bink and Vorbis
+        description: Release containing FalloutNV.exe, Bink and Vorbis
         required: true
         default: gog-build-1
         type: string
@@ -59,8 +59,9 @@ jobs:
           git -C port checkout -- android/app/build.gradle runtime/game.h
 
           python tools/stage_gog_runtime.py
-          grep -q 'g_fn_table_galaxy' port/runtime/modules.c
-          grep -q 'g_fn_table_galaxywrp' port/runtime/modules.c
+          git -C port diff --exit-code -- runtime/modules.c
+          grep -q 'gog_offline_init' port/runtime/shims.c
+          gcc -std=gnu11 -fsyntax-only -DGAME_FALLOUTNV -DGAME_FALLOUT3 -I port/runtime port/runtime/gog_registry.c
           grep -q 'gog_registry_init' port/runtime/shims.c
           grep -q 'gog_kernel32_init' port/runtime/shims.c
           test -f port/runtime/gog_registry.c
@@ -162,7 +163,7 @@ jobs:
           path: ${{ runner.temp }}/fnv-gog-signing
           key: fnv-gog-signing-from-scratch-v1
 
-      - name: Download the six original GOG build inputs
+      - name: Download the four original GOG build inputs
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -172,8 +173,6 @@ jobs:
           New-Item -ItemType Directory -Force game | Out-Null
           $required = @(
             "FalloutNV.exe",
-            "Galaxy.dll",
-            "GalaxyWrp.dll",
             "binkw32.dll",
             "libvorbis.dll",
             "libvorbisfile.dll"
@@ -184,7 +183,7 @@ jobs:
               throw "Missing required original GOG input: $name. Add it to release $env:RELEASE_TAG from the same GOG installation."
             }
           }
-          Write-Host "Downloaded all six original GOG PE files."
+          Write-Host "Downloaded all four original GOG PE files."
 
       - name: Obtain the 32-bit DirectX dependency required by the unchanged launcher
         shell: pwsh
@@ -292,9 +291,9 @@ jobs:
           path: |
             port/gen
             port/analysis
-          key: windows-fnv-gog-original-modules-v1-${{ hashFiles('tools/regen_gen_gog_modules.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll', 'game/Galaxy.dll', 'game/GalaxyWrp.dll') }}
+          key: ${{ runner.os }}-fnv-gog-isolated-v10-${{ hashFiles('tools/regen_gen_gog_modules.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
 
-      - name: Generate the executable and all original GOG modules
+      - name: Generate the GOG executable and game DLLs
         timeout-minutes: 110
         shell: pwsh
         env:
@@ -308,9 +307,16 @@ jobs:
           } else {
             if (Test-Path "port/gen") { Remove-Item -Recurse -Force "port/gen" }
             if (Test-Path "port/analysis") { Remove-Item -Recurse -Force "port/analysis" }
-            python tools/regen_gen_gog_modules.py
+            python tools/regen_gen_gog_modules.py game
             if ($LASTEXITCODE -ne 0) { throw "Native recompilation of the original GOG modules failed." }
           }
+
+      - name: Check GOG startup code
+        shell: pwsh
+        run: |
+          if (Get-ChildItem port/gen/galaxy*.c) { throw 'Unexpected Windows Galaxy code in offline build.' }
+          if (-not (Select-String -Path port/gen/exe_table.c -SimpleMatch '0xFDE590u,' -Quiet)) { throw 'GOG entry point missing.' }
+          if (-not (Select-String -Path port/gen/d3dx9_table.c -SimpleMatch '0x8367641u,' -Quiet)) { throw 'D3DX entry point missing.' }
 
       - name: Save exact-input native code cache
         if: success()
@@ -319,9 +325,9 @@ jobs:
           path: |
             port/gen
             port/analysis
-          key: windows-fnv-gog-original-modules-v1-${{ hashFiles('tools/regen_gen_gog_modules.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll', 'game/Galaxy.dll', 'game/GalaxyWrp.dll') }}
+          key: ${{ runner.os }}-fnv-gog-isolated-v10-${{ hashFiles('tools/regen_gen_gog_modules.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
 
-      - name: Stage the fresh GOG registry and timing shims plus original Galaxy modules
+      - name: Stage the fresh GOG registry and timing shims and offline GalaxyWrp handlers
         shell: pwsh
         run: |
           python tools/stage_gog_runtime.py

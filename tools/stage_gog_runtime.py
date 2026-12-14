@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Temporarily stage the fresh GOG registry shim and original Galaxy modules."""
+"""Temporarily stage GOG registry, timing and offline wrapper handlers."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,7 +10,7 @@ UPSTREAM_COMMIT = "e73d948d0f1c9d468c4a75cfb84883279cbe33da"
 ROOT = Path(__file__).resolve().parents[1]
 PORT = ROOT / "port"
 
-MODULES = PORT / "runtime/modules.c"
+OFFLINE_SOURCE = ROOT / "tools/gog_compat/runtime/gog_offline.c"
 SHIMS = PORT / "runtime/shims.c"
 REGISTRY_SOURCE = ROOT / "tools/gog_compat/runtime/gog_registry.c"
 REGISTRY_TARGET = PORT / "runtime/gog_registry.c"
@@ -39,54 +39,6 @@ def verify_pristine(path: Path) -> None:
         raise SystemExit(f"Refusing to patch non-pristine upstream file: {rel}")
 
 
-def stage_modules() -> None:
-    verify_pristine(MODULES)
-    source = MODULES.read_text(encoding="utf-8").replace("\r\n", "\n")
-    replacements = (
-        (
-            "#define MODS(X) X(bink) X(vorbis) X(vorbisf)",
-            "#define MODS(X) X(bink) X(vorbis) X(vorbisf) X(galaxy) X(galaxywrp)",
-        ),
-        (
-            'const FnModule g_modules[] = {\n'
-            '    {GAME_EXE, g_fn_table_exe, 0},\n'
-            '    {"d3dx9_38.dll", g_fn_table_d3dx9, 0},\n'
-            '    {"binkw32.dll", g_fn_table_bink, 0},\n'
-            '    {"libvorbis.dll", g_fn_table_vorbis, 0},\n'
-            '    {"libvorbisfile.dll", g_fn_table_vorbisf, 0},\n'
-            '};',
-            'const FnModule g_modules[] = {\n'
-            '    {GAME_EXE, g_fn_table_exe, 0},\n'
-            '    {"d3dx9_38.dll", g_fn_table_d3dx9, 0},\n'
-            '    {"binkw32.dll", g_fn_table_bink, 0},\n'
-            '    {"libvorbis.dll", g_fn_table_vorbis, 0},\n'
-            '    {"libvorbisfile.dll", g_fn_table_vorbisf, 0},\n'
-            '    {"Galaxy.dll", g_fn_table_galaxy, 0},\n'
-            '    {"GalaxyWrp.dll", g_fn_table_galaxywrp, 0},\n'
-            '};',
-        ),
-        (
-            "    case 4: return g_fn_count_vorbisf;",
-            "    case 4: return g_fn_count_vorbisf;\n"
-            "    case 5: return g_fn_count_galaxy;\n"
-            "    case 6: return g_fn_count_galaxywrp;",
-        ),
-        (
-            'const char *const g_dll_modules[] = {"libvorbis.dll", "libvorbisfile.dll", "binkw32.dll", "d3dx9_38.dll", NULL};',
-            'const char *const g_dll_modules[] = {"libvorbis.dll", "libvorbisfile.dll", "binkw32.dll", "d3dx9_38.dll", "Galaxy.dll", "GalaxyWrp.dll", NULL};',
-        ),
-        (
-            "const uint32_t g_dll_bases[] = {0x0B000000u, 0x0C000000u, 0x0A000000u, 0x08000000u, 0};",
-            "const uint32_t g_dll_bases[] = {0x0B000000u, 0x0C000000u, 0x0A000000u, 0x08000000u, 0x0E000000u, 0x0F000000u, 0};",
-        ),
-    )
-    for old, new in replacements:
-        source = replace_once(source, old, new, "register native Galaxy modules")
-    if "0x0D000000u" in source:
-        raise SystemExit("Unsafe Galaxy module base 0x0D000000 was introduced.")
-    MODULES.write_text(source, encoding="utf-8", newline="\n")
-
-
 def stage_registry() -> None:
     verify_pristine(SHIMS)
     if not REGISTRY_SOURCE.is_file():
@@ -98,6 +50,7 @@ def stage_registry() -> None:
     source = SHIMS.read_text(encoding="utf-8").replace("\r\n", "\n")
     prototype = ("#if defined(GAME_FALLOUTNV)\n"
                  "void gog_registry_init(void);\n"
+                 "void gog_offline_init(void);\n"
                  "void gog_kernel32_init(void);\n"
                  "#endif\n\n")
     source = replace_once(
@@ -113,10 +66,13 @@ def stage_registry() -> None:
         "#if defined(GAME_FALLOUTNV)\n"
         "    gog_kernel32_init();\n"
         "    gog_registry_init();\n"
+        "    gog_offline_init();\n"
         "#endif\n",
         "register the GOG timing and registry shims before generic runtime shims",
     )
-    REGISTRY_TARGET.write_bytes(REGISTRY_SOURCE.read_bytes())
+    # Keep GOG-only sources in the temporary runtime unit and leave the
+    # upstream DLL list alone. Initializing Windows Galaxy requires MSVCR110.
+    REGISTRY_TARGET.write_bytes(REGISTRY_SOURCE.read_bytes() + b"\n" + OFFLINE_SOURCE.read_bytes())
     KERNEL32_TARGET.write_bytes(KERNEL32_SOURCE.read_bytes())
     SHIMS.write_text(source, encoding="utf-8", newline="\n")
 
@@ -126,19 +82,18 @@ def main() -> int:
         raise SystemExit("Unexpected upstream Fallout Android revision.")
     if len(sys.argv) != 1:
         raise SystemExit("Usage: python tools/stage_gog_runtime.py")
-    stage_modules()
     try:
         stage_registry()
     except Exception:
         # Keep the source tree recoverable if the second part fails.
-        subprocess.run(["git", "-C", str(PORT), "checkout", "--", "runtime/modules.c", "runtime/shims.c"],
+        subprocess.run(["git", "-C", str(PORT), "checkout", "--", "runtime/shims.c"],
                        check=False)
         for target in (REGISTRY_TARGET, KERNEL32_TARGET):
             if target.exists():
                 target.unlink()
         raise
-    print("Staged original Galaxy.dll and GalaxyWrp.dll as native guest modules.")
-    print("Staged standalone GOG install-path and GetTickCount64 compatibility only.")
+    print("Staged offline GalaxyWrp imports without loading the Windows Galaxy client.")
+    print("Staged GOG install-path and GetTickCount64 compatibility.")
     print("No legacy GOG shim aliases or custom audio code are used.")
     return 0
 

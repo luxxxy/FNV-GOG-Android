@@ -19,8 +19,6 @@ MODULES = (
     ("binkw32.dll", 0x0A000000, "bink"),
     ("libvorbis.dll", 0x0B000000, "vorbis"),
     ("libvorbisfile.dll", 0x0C000000, "vorbisf"),
-    ("Galaxy.dll", 0x0E000000, "galaxy"),
-    ("GalaxyWrp.dll", 0x0F000000, "galaxywrp"),
 )
 LOG_RESERVED = ((0x0D000000, 0x0D800000),)
 GUEST_STACK_BASE = 0x10000000
@@ -74,6 +72,7 @@ def runtime_shim_keys() -> set[tuple[str, str]]:
         sources.append(path.read_text(encoding="utf-8", errors="ignore"))
     for path in (
         ROOT / "tools/gog_compat/runtime/gog_registry.c",
+        ROOT / "tools/gog_compat/runtime/gog_offline.c",
         ROOT / "tools/gog_compat/runtime/gog_kernel32.c",
     ):
         sources.append(path.read_text(encoding="utf-8", errors="ignore"))
@@ -158,38 +157,22 @@ def main() -> int:
             "sha256": __import__("hashlib").sha256(path.read_bytes()).hexdigest(),
         }
 
-    # The executable must call the actual GOG wrapper, and that wrapper must
-    # resolve against the original Galaxy DLL. No Steam aliases are accepted.
-    exe_imports = modules["FalloutNV.exe"]["imports"]
-    wrapper_imports = [
-        item for item in exe_imports if item["dll"] == "galaxywrp.dll"
-    ]
-    if not wrapper_imports:
-        errors.append("FalloutNV.exe has no static GalaxyWrp.dll imports")
-
-    wrapper = loaded["galaxywrp.dll"]
-    galaxy = loaded["galaxy.dll"]
+    # Resolve the game's imports without starting the Windows client.
+    offline = (ROOT / "tools/gog_compat/runtime/gog_offline.c").read_text(encoding="utf-8")
+    handlers = set(re.findall(r'\{"GalaxyWrp\.dll",\s*"([^"]+)",\s*\w+\}', offline))
     wrapper_internal = []
-    for item in modules["FalloutNV.exe"]["imports"]:
-        if item["dll"] != "galaxywrp.dll":
-            continue
-        valid = (int(item["symbol"][1:]) in wrapper["ordinals"]
-                 if item["ordinal"] else item["symbol"] in wrapper["names"])
-        if not valid:
-            errors.append(f"FalloutNV.exe imports missing GalaxyWrp export {item['symbol']}")
-        else:
-            wrapper_internal.append(item["symbol"])
-
-    galaxy_internal = []
-    for item in modules["GalaxyWrp.dll"]["imports"]:
-        if item["dll"] != "galaxy.dll":
-            continue
-        valid = (int(item["symbol"][1:]) in galaxy["ordinals"]
-                 if item["ordinal"] else item["symbol"] in galaxy["names"])
-        if not valid:
-            errors.append(f"GalaxyWrp.dll imports missing Galaxy export {item['symbol']}")
-        else:
-            galaxy_internal.append(item["symbol"])
+    for filename, module in modules.items():
+        for item in module["imports"]:
+            if item["dll"] in {"galaxy.dll", "msvcr110.dll", "msvcp110.dll"}:
+                errors.append(f"{filename} requires unsupported {item['dll']}")
+            if item["dll"] != "galaxywrp.dll":
+                continue
+            if item["ordinal"] or item["symbol"] not in handlers:
+                errors.append(f"{filename}: missing offline handler for {item['symbol']}")
+            else:
+                wrapper_internal.append(item["symbol"])
+    if not wrapper_internal:
+        errors.append("No GOG GalaxyWrp imports were found")
 
     native_dlls = {filename.lower() for filename, _, _ in MODULES}
     registered_shims = runtime_shim_keys()
@@ -230,7 +213,7 @@ def main() -> int:
         "load_order": [filename for filename, _, _ in MODULES[1:]],
         "modules": modules,
         "falloutnv_galaxywrp_imports": wrapper_internal,
-        "galaxywrp_galaxy_imports": galaxy_internal,
+        "galaxy_provider": "offline",
         "unmapped_external_imports": unmapped_external,
         "errors": errors,
     }
@@ -244,7 +227,7 @@ def main() -> int:
             f"guest base {module['guest_base']}"
         )
     print(f"  FalloutNV -> GalaxyWrp: {len(wrapper_internal)} imports resolved")
-    print(f"  GalaxyWrp -> Galaxy: {len(galaxy_internal)} imports resolved")
+
     print(f"  external imports without a matching runtime shim registration: {len(unmapped_external)}")
     for item in unmapped_external:
         print(f"    {item['module']}: {item['dll']}!{item['symbol']}")

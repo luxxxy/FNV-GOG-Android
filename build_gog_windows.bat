@@ -1,7 +1,7 @@
 @echo off
 setlocal
 rem Build the official Fallout Android 0.10.3 runtime with generated GOG modules.
-rem The GOG module table and registry source are staged by the CI workflow.
+rem The GOG offline wrapper and registry source are staged by the CI workflow.
 if "%~1"=="" (
   echo Usage: build_gog_windows.bat C:\path\to\FalloutNV
   exit /b 1
@@ -12,7 +12,7 @@ if not exist "%GAME_DIR%\FalloutNV.exe" (
   echo ERROR: FalloutNV.exe was not found in "%GAME_DIR%".
   exit /b 1
 )
-for %%F in (d3dx9_38.dll binkw32.dll libvorbis.dll libvorbisfile.dll Galaxy.dll GalaxyWrp.dll) do (
+for %%F in (d3dx9_38.dll binkw32.dll libvorbis.dll libvorbisfile.dll) do (
   if not exist "%GAME_DIR%\%%F" (
     echo ERROR: %%F is missing from "%GAME_DIR%".
     exit /b 1
@@ -22,7 +22,7 @@ if not exist "%PORT_DIR%\build_windows_falloutnv.bat" (
   echo ERROR: official 0.10.3 Fallout Android build script is missing.
   exit /b 1
 )
-for %%F in (exe_table.c d3dx9_table.c bink_table.c vorbis_table.c vorbisf_table.c galaxy_table.c galaxywrp_table.c) do (
+for %%F in (exe_table.c d3dx9_table.c bink_table.c vorbis_table.c vorbisf_table.c) do (
   if not exist "%PORT_DIR%\gen\%%F" (
     echo ERROR: generated native module %%F is missing.
     exit /b 1
