@@ -381,7 +381,7 @@ static void gog_stats_global_i64(CPU *c) {
     RET(0, 2);
 }
 static void gog_stats_global_double(CPU *c) {
-    if (ARG(1)) M32(ARG(1)) = 0;
+    if (ARG(1)) { M32(ARG(1)) = 0; M32(ARG(1) + 4) = 0; }
     RET(0, 2);
 }
 static void gog_stats_global_history(CPU *c) { RET(0, 3); }
