@@ -310,7 +310,7 @@ static const ShimFn k_utils_methods[] = {
 
 /* ---- ISteamUserStats: SteamUserStats interface, offline/local result model ---- */
 static void gog_stats_true(CPU *c) { RET(1, 0); }
-static void gog_stats_false1(CPU *c) { RET(0, 1); }
+static void gog_stats_clear_achievement(CPU *c) { RET(1, 1); }
 static void gog_stats_false2(CPU *c) { RET(0, 2); }
 static void gog_stats_set_achievement(CPU *c) {
     LOG("GalaxyWrp: local achievement %s", GSTR(ARG(0)));
@@ -380,7 +380,7 @@ static const ShimFn k_stats_methods[] = {
     gog_stats_true, gog_stats_false2, gog_stats_false2,
     gog_stats_true, gog_stats_true, gog_stats_true,
     gog_stats_get_achievement, gog_stats_set_achievement,
-    gog_stats_false1, gog_stats_get_unlock_time,
+    gog_stats_clear_achievement, gog_stats_get_unlock_time,
     gog_stats_true, gog_stats_get_icon, gog_stats_get_display_attribute,
     gog_stats_indicate_progress, gog_stats_request_user,
     gog_stats_user_stat_i32, gog_stats_user_stat_float,
