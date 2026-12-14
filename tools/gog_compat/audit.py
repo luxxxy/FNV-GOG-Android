@@ -109,8 +109,8 @@ def main() -> int:
             errors.append(f"{name} has {actual_count} methods; expected {expected_count}")
     if not source_has(GOG_SOURCE, r"c->r\[2\] = \(uint32_t\)\(value >> 32\)"):
         errors.append("GOG 64-bit x86 return helper does not populate EDX")
-    if not source_has(GOG_SOURCE, r'M32\(slot\)\s*=\s*!strcmp\(g_gog_data\[i\],\s*"g_pSteamClientGameServer"\)\s*\?\s*gog_interface\(6\)\s*:\s*0;'):
-        errors.append("g_pSteamClientGameServer is not initialized with the local ISteamClient object")
+    if not source_has(GOG_SOURCE, r'GOG_DATA\("g_pSteamClientGameServer"\)') or not source_has(GOG_SOURCE, r'M32\(slot\)\s*=\s*0;\s*rt_register_data\("GalaxyWrp\.dll",\s*g_gog_data\[i\],\s*slot\);'):
+        errors.append("Game-server client data export is not registered with its offline initial state")
     if not source_has(GOG_SOURCE, r"static void gog_utils_call_result\(CPU \*c\)\s*\{[\s\S]*?ARG\(4\)[\s\S]*?RET\(0,\s*5\);"):
         errors.append("ISteamUtils::GetAPICallResult has incorrect x86 stack cleanup")
     if not source_has(GOG_SOURCE, r"static void gog_stats_true2\(CPU \*c\)\s*\{\s*RET\(1,\s*2\);"):
