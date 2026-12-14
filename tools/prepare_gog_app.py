@@ -67,7 +67,7 @@ def prepare_gradle(gog_sha1: str) -> None:
         "dlls: 'd3dx9_38.dll,binkw32.dll,libvorbis.dll,libvorbisfile.dll,GalaxyWrp.dll',",
         "require the original GOG Galaxy wrapper in the selected game folder",
     )
-    old_sha = "sha: 'd068f394521a67c6e74fe572f59bd1be71e855f3,6c5dcb6173c8509272f83bacfb5b11b664e00012', define: 'GAME_FALLOUTNV'],",
+    old_sha = "sha: 'd068f394521a67c6e74fe572f59bd1be71e855f3,6c5dcb6173c8509272f83bacfb5b11b664e00012', define: 'GAME_FALLOUTNV'],"
     new_sha = f"sha: '{gog_sha1}', define: 'GAME_FALLOUTNV'],"
     source = replace_once(
         source, old_sha, new_sha,
