@@ -12,6 +12,7 @@ SOURCE = ROOT / "tools/gog_compat/runtime/gog_compat.c"
 TARGET = PORT / "runtime/gog_compat.c"
 SHIMS = PORT / "runtime/shims.c"
 DSOUND = PORT / "runtime/dsound.c"
+MODULES_C = PORT / "runtime/modules.c"
 AUDIO_PATCH = ROOT / "tools/gog_compat/patches/gog_dsound_audio.inc"
 
 def git(*args: str) -> str:
@@ -60,6 +61,31 @@ def stage_dsound_audio() -> None:
     if "AUDIO_S16SYS" not in DSOUND.read_text(encoding="utf-8"):
         raise SystemExit("The GOG DirectSound PCM16 patch was not staged.")
     print("Staged GOG-only DirectSound PCM16 backend with Android rate fallback and runtime diagnostics.")
+
+def stage_galaxywrp_module() -> None:
+    """Register translated original GalaxyWrp.dll as a guest PE module."""
+    source = MODULES_C.read_text(encoding="utf-8").replace("\r\n", "\n")
+    replacements = (
+        ("#define MODS(X) X(bink) X(vorbis) X(vorbisf)",
+         "#define MODS(X) X(bink) X(vorbis) X(vorbisf) X(galaxywrp)"),
+        ('    {"libvorbisfile.dll", g_fn_table_vorbisf, 0},',
+         '    {"libvorbisfile.dll", g_fn_table_vorbisf, 0},\n'
+         '    {"GalaxyWrp.dll", g_fn_table_galaxywrp, 0},'),
+        ("    case 4: return g_fn_count_vorbisf;",
+         "    case 4: return g_fn_count_vorbisf;\n"
+         "    case 5: return g_fn_count_galaxywrp;"),
+        ('const char *const g_dll_modules[] = {"libvorbis.dll", "libvorbisfile.dll", "binkw32.dll", "d3dx9_38.dll", NULL};',
+         'const char *const g_dll_modules[] = {"libvorbis.dll", "libvorbisfile.dll", "binkw32.dll", "d3dx9_38.dll", "GalaxyWrp.dll", NULL};'),
+        ("const uint32_t g_dll_bases[] = {0x0B000000u, 0x0C000000u, 0x0A000000u, 0x08000000u, 0};",
+         "const uint32_t g_dll_bases[] = {0x0B000000u, 0x0C000000u, 0x0A000000u, 0x08000000u, 0x0D000000u, 0};"),
+    )
+    for old, new in replacements:
+        if source.count(old) != 1:
+            raise SystemExit("Could not safely register GalaxyWrp module; missing or ambiguous source anchor: " + old)
+        source = source.replace(old, new, 1)
+    MODULES_C.write_text(source, encoding="utf-8", newline="\n")
+    print("Staged translated GalaxyWrp.dll at guest base 0x0D000000.")
+
 
 def main() -> None:
     if git("rev-parse", "HEAD") != UPSTREAM_COMMIT:
@@ -134,6 +160,7 @@ def main() -> None:
     )
 
     stage_dsound_audio()
+    stage_galaxywrp_module()
     TARGET.write_text(table_source, encoding="utf-8", newline="\n")
     SHIMS.write_text(updated, encoding="utf-8", newline="\n")
     if TARGET.read_text(encoding="utf-8") != SOURCE.read_text(encoding="utf-8"):
