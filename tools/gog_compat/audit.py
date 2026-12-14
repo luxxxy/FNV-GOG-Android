@@ -54,7 +54,7 @@ def main() -> int:
     registered = set(re.findall(r'GOG_IMPORT\(\s*"([^"]+)"\s*,', gog_source))
     registered_data = set(re.findall(r'GOG_DATA\(\s*"([^"]+)"\s*\)', gog_source))
     registry_registered = set(re.findall(
-        r'\{"ADVAPI32\.dll",\s*"(RegOpenKeyExW|RegQueryValueExW)"\s*,', gog_source
+        r'\{"ADVAPI32\.dll",\s*"(RegOpenKeyExA|RegQueryValueExA|RegOpenKeyExW|RegQueryValueExW)"\s*,', gog_source
     ))
     module_pes, report_modules = {}, {}
     for filename in INPUTS:
@@ -90,7 +90,7 @@ def main() -> int:
                 if item["ordinal"] or symbol not in known:
                     errors.append(f"{display}: GalaxyWrp.dll!{symbol} has no dedicated handler")
                 continue
-            if dll == "advapi32.dll" and symbol in ("RegOpenKeyExW", "RegQueryValueExW"):
+            if dll == "advapi32.dll" and symbol in ("RegOpenKeyExA", "RegQueryValueExA", "RegOpenKeyExW", "RegQueryValueExW"):
                 registry_imports.append({"from": display, **item})
                 if item["ordinal"] or symbol not in registry_registered:
                     errors.append(f"{display}: ADVAPI32.dll!{symbol} has no GOG install-path handler")
@@ -117,13 +117,25 @@ def main() -> int:
         errors.append("FalloutNV.exe does not import the expected DirectSoundCreate8 ordinal #11")
     if not has_import(exe_report, "binkw32.dll", "_BinkOpenDirectSound@4"):
         errors.append("FalloutNV.exe does not import BinkOpenDirectSound")
+    for symbol in ("RegOpenKeyExA", "RegQueryValueExA"):
+        if not has_import(exe_report, "advapi32.dll", symbol):
+            errors.append(f"FalloutNV.exe does not import expected GOG registry function {symbol}")
+        if symbol not in registry_registered:
+            errors.append(f"GOG compatibility layer does not register ANSI {symbol}")
+    if not source_has(PORT / "runtime/misc.c", r"SHIM\(RegOpenKeyA\)") or not source_has(PORT / "runtime/misc.c", r"SHIM\(RegSetValueExA\)"):
+        errors.append("Runtime is missing generic ANSI registry fallback handlers")
+    if not source_has(PORT / "runtime/skyrim_shims.c", r"SHIM\(RegCreateKeyExA\)"):
+        errors.append("Runtime is missing RegCreateKeyExA for the GOG executable")
+    if not source_has(PORT / "runtime/marvel_shims.c", r"SHIM\(GetUserNameA\)"):
+        errors.append("Runtime is missing GetUserNameA for the GOG executable")
     if not has_import(bink_report, "winmm.dll", "waveOutOpen"):
         errors.append("binkw32.dll has no waveOutOpen fallback import")
 
     bink_waveout = ("waveOutOpen", "waveOutClose", "waveOutWrite",
                     "waveOutPrepareHeader", "waveOutUnprepareHeader",
                     "waveOutReset", "waveOutPause", "waveOutRestart",
-                    "waveOutSetVolume")
+                    "waveOutSetVolume", "timeGetTime",
+                    "timeBeginPeriod", "timeEndPeriod")
     for symbol in bink_waveout:
         if not has_import(bink_report, "winmm.dll", symbol):
             errors.append(f"binkw32.dll is missing expected WINMM.dll!{symbol} import")
