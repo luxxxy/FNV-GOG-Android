@@ -71,7 +71,7 @@ jobs:
 
   build:
     needs: validate-source
-    if: github.event_name == 'workflow_dispatch'
+    if: needs.validate-source.result == 'success'
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
