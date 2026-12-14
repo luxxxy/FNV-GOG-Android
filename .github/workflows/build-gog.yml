@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - gog-compat-rewrite
   workflow_dispatch:
     inputs:
       release_tag:
@@ -286,7 +287,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          git -C port checkout -- runtime/shims.c
+          git -C port checkout -- runtime/shims.c runtime/dsound.c
           if (Test-Path "port/runtime/gog_compat.c") { Remove-Item -Force "port/runtime/gog_compat.c" }
           $expected = "e73d948d0f1c9d468c4a75cfb84883279cbe33da"
           if ((git -C port rev-parse HEAD).Trim() -ne $expected) { throw 'The upstream baseline changed during build.' }
@@ -324,7 +325,7 @@ jobs:
           if (-not (Select-String -Path $manifest -SimpleMatch "application-label:'Fallout'" -Quiet)) { throw 'APK app label differs from upstream Fallout.' }
           if ((Get-Item $apk).Length -lt 1000000) { throw 'APK is unexpectedly small.' }
           Write-Host $signature
-          Write-Host "Verified GOG APK identity, upstream launcher/audio source integrity, and minimal source diff."
+          Write-Host "Verified GOG APK identity, unchanged upstream launcher, restored temporary GOG audio patch, and minimal source diff."
           Get-FileHash $apk -Algorithm SHA256
 
       - name: Publish GOG APK artifact
