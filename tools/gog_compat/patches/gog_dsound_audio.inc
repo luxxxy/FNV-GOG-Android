@@ -14,7 +14,8 @@
 #include <math.h>
 
 static unsigned g_mix_rate = MIX_RATE;
-static unsigned g_gog_audio_play_logged;
+#define GOG_MAX_AUDIO_FRAMES 8192
+static float g_mix_scratch[GOG_MAX_AUDIO_FRAMES * 2];
 
 static void mix_cb(void *ud, Uint8 *stream, int len) {
     (void)ud;
@@ -25,10 +26,14 @@ static void mix_cb(void *ud, Uint8 *stream, int len) {
     int frames = len / (int)(2 * sizeof(int16_t));
     if (frames <= 0 || !g_mix_lock) return;
 
-    /* SDL callbacks are serial for one device; use scratch on the audio thread
-       to keep mixing float precision before final PCM16 clipping. */
-    float mix[frames * 2];
-    memset(mix, 0, sizeof(mix));
+    /* SDL callbacks are serial for one device; use bounded static scratch to
+       keep mixing float precision before final PCM16 clipping. */
+    if (frames > GOG_MAX_AUDIO_FRAMES) {
+        LOG("gog-audio: callback too large (%d frames); dropping block", frames);
+        return;
+    }
+    float *mix = g_mix_scratch;
+    memset(mix, 0, (size_t)frames * 2 * sizeof(float));
 
     SDL_LockMutex(g_mix_lock);
     for (int k = 0; k < MAX_BUFFERS; ++k) {
