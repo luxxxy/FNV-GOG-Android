@@ -312,8 +312,6 @@ static const ShimFn k_utils_methods[] = {
 static void gog_stats_true(CPU *c) { RET(1, 0); }
 static void gog_stats_false1(CPU *c) { RET(0, 1); }
 static void gog_stats_false2(CPU *c) { RET(0, 2); }
-static void gog_stats_false3(CPU *c) { RET(0, 3); }
-static void gog_stats_false4(CPU *c) { RET(0, 4); }
 static void gog_stats_set_achievement(CPU *c) {
     LOG("GalaxyWrp: local achievement %s", GSTR(ARG(0)));
     RET(1, 1);
@@ -528,17 +526,16 @@ static void gog_friends_set_name(CPU *c) {
 }
 static void gog_friends_state(CPU *c) { RET(0, 0); }
 static void gog_friends_count(CPU *c) { RET(0, 1); }
+static void gog_friends_count_zero(CPU *c) { RET(0, 0); }
 static void gog_friends_id_by_index(CPU *c) { GOG_RET64(0, 2); }
 static void gog_friends_zero2(CPU *c) { RET(0, 2); }
 static void gog_friends_zero3(CPU *c) { RET(0, 3); }
 static void gog_friends_zero4(CPU *c) { RET(0, 4); }
-static void gog_friends_zero5(CPU *c) { RET(0, 5); }
 static void gog_friends_empty2(CPU *c) { RET(gog_empty_string(), 2); }
 static void gog_friends_empty3(CPU *c) { RET(gog_empty_string(), 3); }
 static void gog_friends_clan_owner(CPU *c) { GOG_RET64(0, 2); }
 static void gog_friends_clan_index(CPU *c) { GOG_RET64(0, 1); }
 static void gog_friends_steamid_zero3(CPU *c) { GOG_RET64(0, 3); }
-static void gog_friends_steamid_zero4(CPU *c) { GOG_RET64(0, 4); }
 static void gog_friends_overlay_dialog(CPU *c) { RET(0, 1); }
 static void gog_friends_overlay_to_user(CPU *c) { RET(0, 3); }
 static void gog_friends_overlay_to_web(CPU *c) { RET(0, 1); }
@@ -558,7 +555,7 @@ static const ShimFn k_friends_methods[] = {
     gog_friends_zero3,                   /*  8 GetFriendGamePlayed */
     gog_friends_empty3,                  /*  9 GetFriendPersonaNameHistory */
     gog_friends_zero3,                   /* 10 HasFriend */
-    gog_friends_count,                   /* 11 GetClanCount */
+    gog_friends_count_zero,              /* 11 GetClanCount */
     gog_friends_clan_index,              /* 12 GetClanByIndex */
     gog_friends_empty2,                  /* 13 GetClanName */
     gog_friends_empty2,                  /* 14 GetClanTag */
@@ -587,7 +584,7 @@ static const ShimFn k_friends_methods[] = {
     gog_friends_zero2,                   /* 37 GetFriendRichPresenceKeyCount */
     gog_friends_empty3,                  /* 38 GetFriendRichPresenceKeyByIndex */
     gog_friends_zero3,                   /* 39 InviteUserToGame */
-    gog_friends_count,                   /* 40 GetCoplayFriendCount */
+    gog_friends_count_zero,              /* 40 GetCoplayFriendCount */
     gog_friends_clan_index,              /* 41 GetCoplayFriend */
     gog_friends_zero2,                   /* 42 GetFriendCoplayTime */
     gog_friends_zero2                    /* 43 GetFriendCoplayGame */
