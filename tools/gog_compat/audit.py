@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PORT = ROOT / "port"
 GOG_SOURCE = ROOT / "tools/gog_compat/runtime/gog_compat.c"
 INPUTS = ("FalloutNV.exe", "d3dx9_38.dll", "binkw32.dll",
-          "libvorbis.dll", "libvorbisfile.dll")
+          "libvorbis.dll", "libvorbisfile.dll", "GalaxyWrp.dll")
 
 def symbol_name(item) -> str:
     return f"#{int(item.ordinal)}" if item.name is None else item.name.decode("ascii", "strict")
@@ -121,6 +121,11 @@ def main() -> int:
         errors.append("ISteamUserStats::GetMostAchievedAchievementInfo has incorrect stack cleanup")
     if not source_has(GOG_SOURCE, r"gog_stats_next_most_achieved\(CPU \*c\)\s*\{\s*RET\(0xFFFFFFFFu,\s*5\);"):
         errors.append("ISteamUserStats::GetNextMostAchievedAchievementInfo has incorrect stack cleanup")
+    wrapper_exports, _ = exports_of(module_pes["galaxywrp.dll"])
+    if not wrapper_exports:
+        errors.append("GalaxyWrp.dll has no named exports to translate")
+    if int(module_pes["galaxywrp.dll"].OPTIONAL_HEADER.SizeOfImage) > 0x01000000:
+        errors.append("GalaxyWrp.dll exceeds the reserved 16 MiB guest range at 0x0D000000")
     shim_source = PORT / "runtime/shims.c"
     if not source_has(shim_source, r"gog_compat_init\(\);\s*#endif\s*misc_init\(\);"):
         errors.append("GOG ANSI registry overrides are not registered before generic misc shims")
@@ -130,9 +135,19 @@ def main() -> int:
             dll, symbol = item["dll"].lower(), item["symbol"]
             if dll == "galaxywrp.dll":
                 galaxy_imports.append({"from": display, **item})
-                known = registered_data if symbol in registered_data else registered
-                if item["ordinal"] or symbol not in known:
-                    errors.append(f"{display}: GalaxyWrp.dll!{symbol} has no dedicated handler")
+                wrapper_names, wrapper_ordinals = exports_of(module_pes["galaxywrp.dll"])
+                exported = (int(symbol[1:]) in wrapper_ordinals if item["ordinal"]
+                            else symbol in wrapper_names)
+                fallback = (not item["ordinal"] and
+                            (symbol in registered or symbol in registered_data))
+                if exported:
+                    internal_edges.append({"from": display, "to": "GalaxyWrp.dll",
+                                           "symbol": symbol, "resolution": "translated"})
+                elif fallback:
+                    internal_edges.append({"from": display, "to": "GalaxyWrp.dll",
+                                           "symbol": symbol, "resolution": "offline fallback"})
+                else:
+                    errors.append(f"{display}: GalaxyWrp.dll!{symbol} is neither exported by the translated wrapper nor covered by an offline fallback")
                 continue
             if dll == "advapi32.dll" and symbol in ("RegOpenKeyExA", "RegQueryValueExA", "RegOpenKeyExW", "RegQueryValueExW"):
                 registry_imports.append({"from": display, **item})
