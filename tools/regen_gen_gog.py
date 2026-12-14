@@ -24,7 +24,8 @@ MODULES = (
     ("binkw32.dll", "bink", "0A000000", "functions_bink.json"),
     ("libvorbis.dll", "vorbis", "0B000000", "functions_vorbis.json"),
     ("libvorbisfile.dll", "vorbisf", "0C000000", "functions_vorbisf.json"),
-    ("GalaxyWrp.dll", "galaxywrp", "0D000000", "functions_galaxywrp.json"),
+    ("Galaxy.dll", "galaxy", "0D000000", "functions_galaxy.json"),
+    ("GalaxyWrp.dll", "galaxywrp", "0E000000", "functions_galaxywrp.json"),
 )
 EXE_ROOT = 0x00FDE590
 D3DX_ROOT = 0x08367641
@@ -109,12 +110,13 @@ def check_pe(path: Path) -> None:
     sections = {s.Name.rstrip(b"\0").decode("ascii", "replace") for s in pe.sections}
     if path.name.lower() == "falloutnv.exe" and ".bind" in sections:
         raise SystemExit("FalloutNV.exe still has a SteamStub .bind section; expected the DRM-free GOG executable.")
-    if path.name.lower() == "galaxywrp.dll":
+    if path.name.lower() in ("galaxy.dll", "galaxywrp.dll"):
+        guest_base = 0x0D000000 if path.name.lower() == "galaxy.dll" else 0x0E000000
         if int(pe.OPTIONAL_HEADER.SizeOfImage) > 0x01000000:
-            raise SystemExit("GalaxyWrp.dll exceeds the reserved 16 MiB guest range at 0x0D000000.")
+            raise SystemExit(f"{path.name} exceeds its reserved 16 MiB guest range at {guest_base:#010x}.")
         reloc = pe.OPTIONAL_HEADER.DATA_DIRECTORY[5]
-        if int(pe.OPTIONAL_HEADER.ImageBase) != 0x0D000000 and not int(reloc.VirtualAddress):
-            raise SystemExit("GalaxyWrp.dll has no relocation table for loading at guest base 0x0D000000.")
+        if int(pe.OPTIONAL_HEADER.ImageBase) != guest_base and not int(reloc.VirtualAddress):
+            raise SystemExit(f"{path.name} has no relocation table for loading at {guest_base:#010x}.")
     text = next((s.get_data() for s in pe.sections if s.Name.startswith(b".text")), b"")
     if text:
         counts = [0] * 256
@@ -131,7 +133,7 @@ def run(command, cwd: Path, env: dict[str, str]) -> None:
 def validate() -> None:
     required = (
         "GAME", "exe_table.c", "d3dx9_table.c", "bink_table.c",
-        "vorbis_table.c", "vorbisf_table.c", "galaxywrp_table.c",
+        "vorbis_table.c", "vorbisf_table.c", "galaxy_table.c", "galaxywrp_table.c",
     )
     missing = [name for name in required if not (PORT / "gen" / name).is_file()]
     if missing:
@@ -145,12 +147,12 @@ def validate() -> None:
             raise SystemExit(f"Required GOG entry point {root:#010x} is absent from {filename}.")
     for name in ("functions.json", "functions_d3dx.json", "functions_bink.json",
                  "functions_vorbis.json", "functions_vorbisf.json",
-                 "functions_galaxywrp.json"):
+                 "functions_galaxy.json", "functions_galaxywrp.json"):
         data = json.loads((PORT / "analysis" / name).read_text(encoding="utf-8"))
         if not data.get("functions"):
             raise SystemExit(f"Native discovery produced zero functions in {name}.")
     for table in ("exe_table.c", "d3dx9_table.c", "bink_table.c",
-                  "vorbis_table.c", "vorbisf_table.c", "galaxywrp_table.c"):
+                  "vorbis_table.c", "vorbisf_table.c", "galaxy_table.c", "galaxywrp_table.c"):
         if (PORT / "gen" / table).stat().st_size < 100:
             raise SystemExit(f"Generated module table is unexpectedly small: {table}")
     print("Validated non-empty GOG native modules and both known GOG entry points.")
