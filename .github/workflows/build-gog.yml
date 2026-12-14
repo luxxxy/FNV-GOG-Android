@@ -207,7 +207,7 @@ jobs:
           python -m pip install capstone==5.0.9 pefile==2024.8.26 cryptography
           if ($LASTEXITCODE -ne 0) { throw "Native-generation dependencies failed to install." }
 
-      - name: Stage dedicated GOG GalaxyWrp compatibility module
+      - name: Stage translated GalaxyWrp module and offline fallback
         shell: pwsh
         run: |
           python tools/prepare_gog_shims.py
