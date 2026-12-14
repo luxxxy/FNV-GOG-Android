@@ -67,17 +67,19 @@ def stage_galaxywrp_module() -> None:
     source = MODULES_C.read_text(encoding="utf-8").replace("\r\n", "\n")
     replacements = (
         ("#define MODS(X) X(bink) X(vorbis) X(vorbisf)",
-         "#define MODS(X) X(bink) X(vorbis) X(vorbisf) X(galaxywrp)"),
+         "#define MODS(X) X(bink) X(vorbis) X(vorbisf) X(galaxy) X(galaxywrp)"),
         ('    {"libvorbisfile.dll", g_fn_table_vorbisf, 0},',
          '    {"libvorbisfile.dll", g_fn_table_vorbisf, 0},\n'
+         '    {"Galaxy.dll", g_fn_table_galaxy, 0},\n'
          '    {"GalaxyWrp.dll", g_fn_table_galaxywrp, 0},'),
         ("    case 4: return g_fn_count_vorbisf;",
          "    case 4: return g_fn_count_vorbisf;\n"
-         "    case 5: return g_fn_count_galaxywrp;"),
+         "    case 5: return g_fn_count_galaxy;\n"
+         "    case 6: return g_fn_count_galaxywrp;"),
         ('const char *const g_dll_modules[] = {"libvorbis.dll", "libvorbisfile.dll", "binkw32.dll", "d3dx9_38.dll", NULL};',
-         'const char *const g_dll_modules[] = {"libvorbis.dll", "libvorbisfile.dll", "binkw32.dll", "d3dx9_38.dll", "GalaxyWrp.dll", NULL};'),
+         'const char *const g_dll_modules[] = {"libvorbis.dll", "libvorbisfile.dll", "binkw32.dll", "d3dx9_38.dll", "Galaxy.dll", "GalaxyWrp.dll", NULL};'),
         ("const uint32_t g_dll_bases[] = {0x0B000000u, 0x0C000000u, 0x0A000000u, 0x08000000u, 0};",
-         "const uint32_t g_dll_bases[] = {0x0B000000u, 0x0C000000u, 0x0A000000u, 0x08000000u, 0x0D000000u, 0};"),
+         "const uint32_t g_dll_bases[] = {0x0B000000u, 0x0C000000u, 0x0A000000u, 0x08000000u, 0x0D000000u, 0x0E000000u, 0};"),
     )
     for old, new in replacements:
         if source.count(old) != 1:
@@ -103,18 +105,27 @@ def main() -> None:
     if not exe.is_file():
         raise SystemExit("game/FalloutNV.exe is missing.")
     wrapper_path = ROOT / "game/GalaxyWrp.dll"
-    if not wrapper_path.is_file():
-        raise SystemExit("game/GalaxyWrp.dll is missing; upload the original GOG wrapper DLL.")
+    galaxy_path = ROOT / "game/Galaxy.dll"
+    if not wrapper_path.is_file() or not galaxy_path.is_file():
+        raise SystemExit("game/GalaxyWrp.dll and game/Galaxy.dll are required; upload both original GOG DLLs.")
 
     pe = pefile.PE(str(exe), fast_load=False)
     wrapper_pe = pefile.PE(str(wrapper_path), fast_load=False)
+    galaxy_pe = pefile.PE(str(galaxy_path), fast_load=False)
     if wrapper_pe.FILE_HEADER.Machine != 0x014C or wrapper_pe.OPTIONAL_HEADER.Magic != 0x10B:
         raise SystemExit("The supplied GalaxyWrp.dll must be an x86 PE32 DLL.")
+    if galaxy_pe.FILE_HEADER.Machine != 0x014C or galaxy_pe.OPTIONAL_HEADER.Magic != 0x10B:
+        raise SystemExit("The supplied Galaxy.dll must be an x86 PE32 DLL.")
     wrapper_exports = getattr(getattr(wrapper_pe, "DIRECTORY_ENTRY_EXPORT", None), "symbols", []) or []
     wrapper_export_names = {
         item.name.decode("ascii", "strict") for item in wrapper_exports if item.name is not None
     }
     wrapper_export_ordinals = {int(item.ordinal) for item in wrapper_exports}
+    galaxy_exports = getattr(getattr(galaxy_pe, "DIRECTORY_ENTRY_EXPORT", None), "symbols", []) or []
+    galaxy_export_names = {
+        item.name.decode("ascii", "strict") for item in galaxy_exports if item.name is not None
+    }
+    galaxy_export_ordinals = {int(item.ordinal) for item in galaxy_exports}
     if pe.FILE_HEADER.Machine != 0x014C or pe.OPTIONAL_HEADER.Magic != 0x10B:
         raise SystemExit("The supplied FalloutNV.exe must be an x86 PE32 executable.")
 
@@ -149,6 +160,21 @@ def main() -> None:
     if missing:
         raise SystemExit("GalaxyWrp imports are not exported by the wrapper or covered by an offline fallback: " +
                          ", ".join(missing))
+    galaxy_imports = []
+    for entry in getattr(wrapper_pe, "DIRECTORY_ENTRY_IMPORT", []):
+        if (entry.dll or b"").lower() != b"galaxy.dll":
+            continue
+        for item in entry.imports:
+            if item.name is None:
+                if int(item.ordinal) not in galaxy_export_ordinals:
+                    galaxy_imports.append(f"#{int(item.ordinal)} (not exported)")
+            else:
+                name = item.name.decode("ascii", "strict")
+                if name not in galaxy_export_names:
+                    galaxy_imports.append(name)
+    if galaxy_imports:
+        raise SystemExit("GalaxyWrp.dll imports symbols not exported by Galaxy.dll: " +
+                         ", ".join(sorted(set(galaxy_imports))))
     required_registry = {"RegOpenKeyExA", "RegQueryValueExA"}
     missing_registry = required_registry & registry_imports
     source_registry = set(re.findall(
@@ -182,7 +208,8 @@ def main() -> None:
         raise SystemExit("Staged GOG runtime source differs from the checked-in source.")
     print("Staged translated GalaxyWrp.dll and offline fallback import handlers.")
     print("Validated static GalaxyWrp imports: " + ", ".join(sorted(set(imports))))
-    print(f"Wrapper exports: {len(wrapper_export_names)} names and {len(wrapper_export_ordinals)} ordinals.")
+    print(f"Galaxy.dll exports: {len(galaxy_export_names)} names and {len(galaxy_export_ordinals)} ordinals.")
+    print(f"GalaxyWrp.dll exports: {len(wrapper_export_names)} names and {len(wrapper_export_ordinals)} ordinals.")
     print(f"Offline fallback handlers: {len(handled)} names; data exports: {len(data_exports)}.")
     print("GOG ANSI registry imports found: " + ", ".join(sorted(required_registry & registry_imports)))
 
