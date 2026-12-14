@@ -44,6 +44,19 @@ def has_import(module, dll: str, symbol: str) -> bool:
 def source_has(path: Path, pattern: str) -> bool:
     return re.search(pattern, path.read_text(encoding="utf-8"), re.MULTILINE) is not None
 
+def method_table_count(source: str, table_name: str) -> int:
+    marker = f"static const ShimFn {table_name}[] = {{"
+    start = source.find(marker)
+    if start < 0:
+        raise ValueError(f"Missing interface method table: {table_name}")
+    body_start = start + len(marker)
+    end = source.find("};", body_start)
+    if end < 0:
+        raise ValueError(f"Unterminated interface method table: {table_name}")
+    body = source[body_start:end]
+    body = re.sub(r"/\*[\s\S]*?\*/|//[^\n]*", "", body)
+    return len(re.findall(r"\bgog_[A-Za-z0-9_]+\b", body))
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--game", type=Path, required=True)
@@ -51,6 +64,16 @@ def main() -> int:
     args = parser.parse_args()
     game = args.game.resolve()
     gog_source = GOG_SOURCE.read_text(encoding="utf-8")
+    expected_method_tables = {
+        "k_user_methods": 22,
+        "k_apps_methods": 14,
+        "k_utils_methods": 24,
+        "k_stats_methods": 41,
+        "k_storage_methods": 22,
+        "k_friends_methods": 44,
+    }
+    method_table_sizes = {name: method_table_count(gog_source, name)
+                          for name in expected_method_tables}
     registered = set(re.findall(r'GOG_IMPORT\(\s*"([^"]+)"\s*,', gog_source))
     registered_data = set(re.findall(r'GOG_DATA\(\s*"([^"]+)"\s*\)', gog_source))
     registry_registered = set(re.findall(
@@ -80,6 +103,15 @@ def main() -> int:
                  ("d3dx9_38.dll", "binkw32.dll", "libvorbis.dll", "libvorbisfile.dll")}
     galaxy_imports, registry_imports, internal_edges, external = [], [], [], []
     errors = []
+    for name, expected_count in expected_method_tables.items():
+        actual_count = method_table_sizes[name]
+        if actual_count != expected_count:
+            errors.append(f"{name} has {actual_count} methods; expected {expected_count}")
+    if not source_has(GOG_SOURCE, r"c->r\[2\] = \(uint32_t\)\(value >> 32\)"):
+        errors.append("GOG 64-bit x86 return helper does not populate EDX")
+    shim_source = PORT / "runtime/shims.c"
+    if not source_has(shim_source, r"gog_compat_init\(\);\s*#endif\s*misc_init\(\);"):
+        errors.append("GOG ANSI registry overrides are not registered before generic misc shims")
     for filename, pe in module_pes.items():
         display = next(x for x in INPUTS if x.lower() == filename)
         for item in report_modules[display]["imports"]:
