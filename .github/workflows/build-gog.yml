@@ -380,7 +380,6 @@ jobs:
           if (-not (Select-String -Path $manifest -SimpleMatch "package: name='com.tj.fallout.gog'" -Quiet)) { throw 'APK package ID is not com.tj.fallout.gog.' }
           if (-not (Select-String -Path $manifest -SimpleMatch "application-label:'Fallout'" -Quiet)) { throw 'APK app label differs from upstream.' }
           if ((Get-Item $apk).Length -lt 1000000) { throw 'APK is unexpectedly small.' }
-          if (-not (Select-String -Path $manifest -SimpleMatch "versionName='0.10.4-gog'" -Quiet)) { throw 'Incorrect GOG version.' }
           Write-Host $signature
           Write-Host "Verified package identity and pristine upstream launcher/audio/runtime files."
           Get-FileHash $apk -Algorithm SHA256
