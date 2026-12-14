@@ -108,10 +108,10 @@ def main() -> None:
     missing = sorted(set(imports) - handled - data_exports)
     if missing:
         raise SystemExit("Dedicated GOG handlers missing for: " + ", ".join(missing))
-    required_registry = {"RegOpenKeyExW", "RegQueryValueExW"}
+    required_registry = {"RegOpenKeyExA", "RegQueryValueExA"}
     missing_registry = required_registry & registry_imports
     source_registry = set(re.findall(
-        r'\{"ADVAPI32\.dll",\s*"(RegOpenKeyExW|RegQueryValueExW)"\s*,',
+        r'\{"ADVAPI32\.dll",\s*"(RegOpenKeyExA|RegQueryValueExA|RegOpenKeyExW|RegQueryValueExW)"\s*,',
         table_source
     ))
     if missing_registry - source_registry:
@@ -141,7 +141,7 @@ def main() -> None:
     print("Staged dedicated GalaxyWrp.dll offline compatibility module.")
     print("Validated static GalaxyWrp imports: " + ", ".join(sorted(set(imports))))
     print(f"Dedicated GalaxyWrp handlers: {len(handled)}; data exports: {len(data_exports)}.")
-    print("GOG registry imports found: " + ", ".join(sorted(required_registry & registry_imports)))
+    print("GOG ANSI registry imports found: " + ", ".join(sorted(required_registry & registry_imports)))
 
 if __name__ == "__main__":
     try:
