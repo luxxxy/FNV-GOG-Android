@@ -59,6 +59,14 @@ static int gog_wide_equals_ascii(uint32_t guest, const char *ascii) {
     }
     return M16(guest + (uint32_t)(2 * strlen(ascii))) == 0;
 }
+static int gog_ansi_equals_ascii(uint32_t guest, const char *ascii) {
+    if (!guest || !ascii) return 0;
+    for (size_t i = 0; ascii[i]; ++i) {
+        unsigned char ch = M8(guest + (uint32_t)i);
+        if (!ch || tolower(ch) != tolower((unsigned char)ascii[i])) return 0;
+    }
+    return M8(guest + (uint32_t)strlen(ascii)) == 0;
+}
 
 static size_t gog_install_path_wide(uint16_t *out, size_t capacity) {
     const char *path = GAME_WIN_DIR;
@@ -106,7 +114,46 @@ static void gog_reg_query_value_ex_w(CPU *c) {
     RET(GOG_ERROR_SUCCESS, 6);
 }
 
+/* ANSI registry imports used by the GOG executable and DirectX helper DLLs. */
+static void gog_reg_open_key_ex_a(CPU *c) {
+    uint32_t subkey = ARG(1), result = ARG(4);
+    if (!gog_ansi_equals_ascii(subkey, "Software\\Bethesda Softworks\\FalloutNV")) {
+        if (result) M32(result) = 0;
+        RET(GOG_ERROR_FILE_NOT_FOUND, 5);
+    }
+    if (!result) RET(GOG_ERROR_INVALID_PARAMETER, 5);
+    M32(result) = GOG_DUMMY_REGKEY;
+    RET(GOG_ERROR_SUCCESS, 5);
+}
+static void gog_reg_query_value_ex_a(CPU *c) {
+    uint32_t key = ARG(0), value_name = ARG(1);
+    uint32_t type_out = ARG(3), data_out = ARG(4), size_out = ARG(5);
+    if (key != GOG_DUMMY_REGKEY ||
+        !gog_ansi_equals_ascii(value_name, "Installed Path"))
+        RET(GOG_ERROR_FILE_NOT_FOUND, 6);
+    if (!size_out) RET(GOG_ERROR_INVALID_PARAMETER, 6);
+
+    const char *path = GAME_WIN_DIR;
+    size_t chars = strlen(path);
+    char value[1024];
+    if (chars + 2 > sizeof value) RET(GOG_ERROR_INVALID_PARAMETER, 6);
+    memcpy(value, path, chars);
+    if (chars && value[chars - 1] != '/' && value[chars - 1] != '\\')
+        value[chars++] = '/';
+    value[chars++] = 0;
+    uint32_t supplied = M32(size_out);
+    uint32_t needed = (uint32_t)chars;
+    if (type_out) M32(type_out) = GOG_REG_SZ;
+    M32(size_out) = needed;
+    if (!data_out) RET(GOG_ERROR_SUCCESS, 6);
+    if (supplied < needed) RET(GOG_ERROR_MORE_DATA, 6);
+    memcpy(MEM + data_out, value, needed);
+    RET(GOG_ERROR_SUCCESS, 6);
+}
+
 static const ShimDef g_gog_registry_defs[] = {
+    {"ADVAPI32.dll", "RegOpenKeyExA", gog_reg_open_key_ex_a},
+    {"ADVAPI32.dll", "RegQueryValueExA", gog_reg_query_value_ex_a},
     {"ADVAPI32.dll", "RegOpenKeyExW", gog_reg_open_key_ex_w},
     {"ADVAPI32.dll", "RegQueryValueExW", gog_reg_query_value_ex_w},
     {NULL, NULL, NULL}
