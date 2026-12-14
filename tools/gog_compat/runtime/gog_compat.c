@@ -74,7 +74,7 @@ static size_t gog_install_path_wide(uint16_t *out, size_t capacity) {
     size_t n = 0;
     while (*path && n + 2 < capacity) out[n++] = (uint8_t)*path++;
     if (n && out[n - 1] != '/' && out[n - 1] != '\\' && n + 2 < capacity)
-        out[n++] = '/';
+        out[n++] = '\\';
     out[n] = 0;
     return n + 1;
 }
@@ -140,7 +140,7 @@ static void gog_reg_query_value_ex_a(CPU *c) {
     if (chars + 2 > sizeof value) RET(GOG_ERROR_INVALID_PARAMETER, 6);
     memcpy(value, path, chars);
     if (chars && value[chars - 1] != '/' && value[chars - 1] != '\\')
-        value[chars++] = '/';
+        value[chars++] = '\\';
     value[chars++] = 0;
     uint32_t supplied = M32(size_out);
     uint32_t needed = (uint32_t)chars;
