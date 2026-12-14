@@ -46,10 +46,22 @@ def stage_modules() -> None:
             "#define MODS(X) X(bink) X(vorbis) X(vorbisf) X(galaxy) X(galaxywrp)",
         ),
         (
-            '    {"libvorbisfile.dll", g_fn_table_vorbisf, 0},',
+            'const FnModule g_modules[] = {\n'
+            '    {GAME_EXE, g_fn_table_exe, 0},\n'
+            '    {"d3dx9_38.dll", g_fn_table_d3dx9, 0},\n'
+            '    {"binkw32.dll", g_fn_table_bink, 0},\n'
+            '    {"libvorbis.dll", g_fn_table_vorbis, 0},\n'
+            '    {"libvorbisfile.dll", g_fn_table_vorbisf, 0},\n'
+            '};',
+            'const FnModule g_modules[] = {\n'
+            '    {GAME_EXE, g_fn_table_exe, 0},\n'
+            '    {"d3dx9_38.dll", g_fn_table_d3dx9, 0},\n'
+            '    {"binkw32.dll", g_fn_table_bink, 0},\n'
+            '    {"libvorbis.dll", g_fn_table_vorbis, 0},\n'
             '    {"libvorbisfile.dll", g_fn_table_vorbisf, 0},\n'
             '    {"Galaxy.dll", g_fn_table_galaxy, 0},\n'
-            '    {"GalaxyWrp.dll", g_fn_table_galaxywrp, 0},',
+            '    {"GalaxyWrp.dll", g_fn_table_galaxywrp, 0},\n'
+            '};',
         ),
         (
             "    case 4: return g_fn_count_vorbisf;",
