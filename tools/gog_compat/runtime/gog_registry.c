@@ -6,6 +6,7 @@
  * GOG runtime expects. It does not emulate Steamworks or replace Galaxy code.
  */
 #include "rt.h"
+#include <ctype.h>
 #include <string.h>
 #include <strings.h>
 
