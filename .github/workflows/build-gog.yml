@@ -1,14 +1,10 @@
-name: Build GOG Fallout New Vegas Android APK
+name: Build clean GOG Fallout New Vegas Android APK
 
 on:
-  push:
-    branches:
-      - main
-      - gog-compat-0.10.3-clean
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Release tag containing the four uploaded GOG build files
+        description: Release containing FalloutNV.exe, Galaxy.dll, GalaxyWrp.dll, Bink and Vorbis
         required: true
         default: gog-build-1
         type: string
@@ -17,22 +13,23 @@ permissions:
   contents: read
 
 concurrency:
-  group: fnv-gog-minimal-${{ github.ref }}
+  group: fnv-gog-from-scratch-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
-      - name: Checkout adaptation and upstream port
+      - name: Checkout clean adaptation and exact upstream 0.10.3
         uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Verify the exact upstream release and protected launcher/audio sources
+      - name: Verify the upstream baseline and reject legacy GOG code
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $expected = "e73d948d0f1c9d468c4a75cfb84883279cbe33da"
           $actual = (git -C port rev-parse HEAD).Trim()
           if ($actual -ne $expected) { throw "Expected official Fallout Android 0.10.3 ($expected), found $actual." }
@@ -43,21 +40,32 @@ jobs:
             "runtime/dsound.c",
             "runtime/modules.c",
             "runtime/platform_sdl.c",
-            "runtime/xaudio2.c"
+            "runtime/xaudio2.c",
+            "runtime/marvel_shims.c",
+            "runtime/shims.c"
           )
           foreach ($path in $protected) {
             $base = (git -C port rev-parse "HEAD:$path").Trim()
             $work = (git -C port hash-object $path).Trim()
-            if ($base -ne $work) { throw "Protected upstream launcher/audio source is modified: $path" }
+            if ($base -ne $work) { throw "Upstream source is not pristine: $path" }
           }
-          Write-Host "Verified upstream 0.10.3 and $($protected.Count) untouched launcher/audio files."
+          $legacy = @(
+            "tools/prepare_gog_shims.py",
+            "tools/regen_gen_gog.py",
+            "tools/gog_compat/runtime/gog_compat.c",
+            "tools/gog_compat/patches/gog_dsound_audio.inc"
+          )
+          foreach ($path in $legacy) {
+            if (Test-Path $path) { throw "Legacy GOG compatibility code is forbidden in this clean branch: $path" }
+          }
+          Write-Host "Verified exact upstream 0.10.3 and no legacy GOG shim implementation."
 
       - name: Restore persistent GOG APK signing key
         uses: actions/cache/restore@v4
         id: fnv-signing-cache
         with:
           path: ${{ runner.temp }}/fnv-gog-signing
-          key: fnv-gog-signing-v2
+          key: fnv-gog-signing-from-scratch-v1
 
       - name: Create or validate persistent GOG APK signing key
         shell: pwsh
@@ -94,9 +102,9 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/fnv-gog-signing
-          key: fnv-gog-signing-v2
+          key: fnv-gog-signing-from-scratch-v1
 
-      - name: Download the four uploaded GOG build inputs
+      - name: Download the six original GOG build inputs
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -104,13 +112,21 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force game | Out-Null
-          gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "FalloutNV.exe" --dir game
-          gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "binkw32.dll" --dir game
-          gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "libvorbis.dll" --dir game
-          gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern "libvorbisfile.dll" --dir game
-          foreach ($name in @("FalloutNV.exe", "binkw32.dll", "libvorbis.dll", "libvorbisfile.dll")) {
-            if (-not (Test-Path (Join-Path "game" $name))) { throw "Missing GOG input: $name" }
+          $required = @(
+            "FalloutNV.exe",
+            "Galaxy.dll",
+            "GalaxyWrp.dll",
+            "binkw32.dll",
+            "libvorbis.dll",
+            "libvorbisfile.dll"
+          )
+          foreach ($name in $required) {
+            gh release download "$env:RELEASE_TAG" --repo "$env:GITHUB_REPOSITORY" --pattern $name --dir game
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path "game" $name))) {
+              throw "Missing required original GOG input: $name. Add it to release $env:RELEASE_TAG from the same GOG installation."
+            }
           }
+          Write-Host "Downloaded all six original GOG PE files."
 
       - name: Obtain the 32-bit DirectX dependency required by the unchanged launcher
         shell: pwsh
@@ -152,18 +168,17 @@ jobs:
           }
           if (-not $dll) { throw "No architecture-matched d3dx9_38.dll was found." }
           Copy-Item $dll "game/d3dx9_38.dll" -Force
-          Write-Host "Added x86 DirectX to build inputs. It is published separately for the game folder; no launcher file-copy code is added."
+          Write-Host "Obtained the original x86 DirectX dependency."
 
-      - name: Bind this APK to the exact GOG executable and prepare package identity
+      - name: Bind the package to this exact GOG executable
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $sha = (Get-FileHash "game/FalloutNV.exe" -Algorithm SHA1).Hash.ToLowerInvariant()
-          $env:FNV_GOG_SHA = $sha
           Add-Content $env:GITHUB_ENV "FNV_GOG_SHA=$sha"
           Write-Host "GOG executable SHA-1: $sha"
-          python tools/prepare_gog_app.py
-          if ($LASTEXITCODE -ne 0) { throw "Minimal GOG app preparation failed." }
+          python tools/prepare_gog_package.py
+          if ($LASTEXITCODE -ne 0) { throw "Clean GOG package preparation failed." }
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -204,103 +219,71 @@ jobs:
           python -m pip install capstone==5.0.9 pefile==2024.8.26 cryptography
           if ($LASTEXITCODE -ne 0) { throw "Native-generation dependencies failed to install." }
 
-      - name: Add only the GOG GalaxyWrp compatibility imports
+      - name: Audit the exact GOG PE modules and dependency graph
         shell: pwsh
         run: |
-          python tools/prepare_gog_shims.py
-          if ($LASTEXITCODE -ne 0) { throw "Could not prepare GOG GalaxyWrp import aliases." }
+          python tools/audit_gog_modules.py --report gog-pe-audit.json
+          if ($LASTEXITCODE -ne 0) { throw "Original GOG module audit failed." }
+          Get-Content gog-pe-audit.json | Add-Content $env:GITHUB_STEP_SUMMARY
 
-      - name: Verify every static GalaxyWrp import is mapped
-        shell: pwsh
-        run: |
-          @'
-          import pefile
-          pe = pefile.PE("game/FalloutNV.exe")
-          source = open("port/runtime/marvel_shims.c", encoding="utf-8").read()
-          imports = []
-          for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
-              dll = (entry.dll or b"").decode("ascii", "replace").lower()
-              if dll != "galaxywrp.dll":
-                  continue
-              for imp in entry.imports:
-                  if imp.name is None:
-                      imports.append("#%d" % imp.ordinal)
-                  else:
-                      imports.append(imp.name.decode("ascii", "replace"))
-          if not imports:
-              raise SystemExit("No static GalaxyWrp imports were found in the selected GOG executable.")
-          missing = [name for name in imports if ('S("GalaxyWrp.dll", ' + name + ')') not in source]
-          if missing:
-              raise SystemExit("Missing GalaxyWrp shims: " + ", ".join(missing))
-          print("Validated %d static GalaxyWrp imports." % len(imports))
-          '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/verify_galaxy_imports.py"
-          python "$env:RUNNER_TEMP/verify_galaxy_imports.py"
-          if ($LASTEXITCODE -ne 0) { throw "GalaxyWrp import validation failed." }
-
-      - name: Restore native code generated for these exact GOG inputs
+      - name: Restore exact-input native code cache
         id: native-cache-restore
         uses: actions/cache/restore@v4
         with:
           path: |
             port/gen
             port/analysis
-          key: ${{ runner.os }}-fnv-gog-minimal-v9-${{ hashFiles('tools/regen_gen_gog.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
+          key: windows-fnv-gog-original-modules-v1-${{ hashFiles('tools/regen_gen_gog_modules.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll', 'game/Galaxy.dll', 'game/GalaxyWrp.dll') }}
 
-      - name: Generate the GOG executable and DirectX code with isolated upstream tooling
-        timeout-minutes: 105
+      - name: Generate the executable and all original GOG modules
+        timeout-minutes: 110
         shell: pwsh
         env:
           NATIVE_CACHE_HIT: ${{ steps.native-cache-restore.outputs.cache-hit }}
         run: |
-          $ErrorActionPreference = "Stop"
-          $required = @(
-            "port/gen/GAME",
-            "port/gen/exe_table.c",
-            "port/gen/d3dx9_table.c",
-            "port/gen/bink_table.c",
-            "port/gen/vorbis_table.c",
-            "port/gen/vorbisf_table.c",
-            "port/analysis/functions.json",
-            "port/analysis/functions_d3dx.json",
-            "port/analysis/functions_bink.json",
-            "port/analysis/functions_vorbis.json",
-            "port/analysis/functions_vorbisf.json"
-          )
-          $missing = @($required | Where-Object { -not (Test-Path $_) })
-          if ($env:NATIVE_CACHE_HIT -eq "true" -and $missing.Count -eq 0) {
-            python tools/regen_gen_gog.py --validate
+          $ErrorActionPreference = 'Stop'
+          if ($env:NATIVE_CACHE_HIT -eq "true") {
+            python tools/regen_gen_gog_modules.py --validate
             if ($LASTEXITCODE -ne 0) { throw "Cached native output failed validation." }
-            Write-Host "Validated native code cache from the minimal GOG pipeline."
+            Write-Host "Validated native code generated from these exact GOG inputs."
           } else {
             if (Test-Path "port/gen") { Remove-Item -Recurse -Force "port/gen" }
             if (Test-Path "port/analysis") { Remove-Item -Recurse -Force "port/analysis" }
-            python tools/regen_gen_gog.py game
-            if ($LASTEXITCODE -ne 0) { throw "Minimal GOG native code generation failed." }
+            python tools/regen_gen_gog_modules.py
+            if ($LASTEXITCODE -ne 0) { throw "Native recompilation of the original GOG modules failed." }
           }
 
-      - name: Save the validated GOG native code
+      - name: Save exact-input native code cache
         if: success()
         uses: actions/cache/save@v4
         with:
           path: |
             port/gen
             port/analysis
-          key: ${{ runner.os }}-fnv-gog-minimal-v9-${{ hashFiles('tools/regen_gen_gog.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll') }}
+          key: windows-fnv-gog-original-modules-v1-${{ hashFiles('tools/regen_gen_gog_modules.py', 'game/FalloutNV.exe', 'game/d3dx9_38.dll', 'game/binkw32.dll', 'game/libvorbis.dll', 'game/libvorbisfile.dll', 'game/Galaxy.dll', 'game/GalaxyWrp.dll') }}
 
-      - name: Build the APK with the upstream Windows build script
-        timeout-minutes: 30
+      - name: Stage the fresh GOG registry handler and original Galaxy modules
+        shell: pwsh
+        run: |
+          python tools/stage_gog_runtime.py
+          if ($LASTEXITCODE -ne 0) { throw "Could not stage the clean GOG runtime integration." }
+
+      - name: Build with the original 0.10.3 Windows build script
+        timeout-minutes: 45
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:FNV_KEYSTORE_PASSWORD = [IO.File]::ReadAllText($env:FNV_KEYSTORE_PASSWORD_FILE).Trim()
           & "$env:GITHUB_WORKSPACE\build_gog_windows.bat" "$env:GITHUB_WORKSPACE\game"
-          if ($LASTEXITCODE -ne 0) { throw "Upstream APK build failed with exit code $LASTEXITCODE." }
+          if ($LASTEXITCODE -ne 0) { throw "Official 0.10.3 APK build failed with exit code $LASTEXITCODE." }
 
-      - name: Restore original GOG shim source and verify launcher/audio integrity
+      - name: Restore pristine 0.10.3 runtime sources and verify the build boundary
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          git -C port checkout -- runtime/marvel_shims.c
+          git -C port checkout -- runtime/modules.c runtime/shims.c
+          $registry = "port/runtime/gog_registry.c"
+          if (Test-Path $registry) { Remove-Item -Force $registry }
           $expected = "e73d948d0f1c9d468c4a75cfb84883279cbe33da"
           if ((git -C port rev-parse HEAD).Trim() -ne $expected) { throw 'The upstream baseline changed during build.' }
           $protected = @(
@@ -308,21 +291,22 @@ jobs:
             "android/app/src/main/java/com/tj/oblivion/OblivionActivity.java",
             "android/app/src/main/java/org/libsdl/app/SDLAudioManager.java",
             "runtime/dsound.c",
-            "runtime/modules.c",
             "runtime/platform_sdl.c",
             "runtime/xaudio2.c",
-            "tools/discover.py",
-            "tools/lift.py"
+            "runtime/marvel_shims.c",
+            "runtime/modules.c",
+            "runtime/shims.c"
           )
           foreach ($path in $protected) {
             $base = (git -C port rev-parse "HEAD:$path").Trim()
             $work = (git -C port hash-object $path).Trim()
-            if ($base -ne $work) { throw "Protected upstream file changed: $path" }
+            if ($base -ne $work) { throw "Upstream source was not restored byte-for-byte: $path" }
           }
+          if (Test-Path $registry) { throw "Temporary GOG source remains in the upstream tree." }
           $changed = @(git -C port diff --name-only)
           $allowed = @("android/app/build.gradle", "runtime/game.h")
           $unexpected = @($changed | Where-Object { $_ -notin $allowed })
-          if ($unexpected.Count -gt 0) { throw ("Unexpected upstream source changes: " + ($unexpected -join ", ")) }
+          if ($unexpected.Count -gt 0) { throw ("Unexpected persistent upstream changes: " + ($unexpected -join ", ")) }
           $apk = "port/Fallout-debug.apk"
           if (-not (Test-Path $apk)) { throw 'GOG APK was not produced.' }
           $apksigner = Join-Path $env:ANDROID_HOME 'build-tools/34.0.0/apksigner.bat'
@@ -331,24 +315,26 @@ jobs:
           $manifest = Join-Path $env:RUNNER_TEMP 'fnv-gog-manifest.txt'
           & (Join-Path $env:ANDROID_HOME 'build-tools/34.0.0/aapt.exe') dump badging $apk | Set-Content $manifest
           if (-not (Select-String -Path $manifest -SimpleMatch "package: name='com.tj.fallout.gog'" -Quiet)) { throw 'APK package ID is not com.tj.fallout.gog.' }
-          if (-not (Select-String -Path $manifest -SimpleMatch "application-label:'Fallout'" -Quiet)) { throw 'APK app label differs from upstream Fallout.' }
+          if (-not (Select-String -Path $manifest -SimpleMatch "application-label:'Fallout'" -Quiet)) { throw 'APK app label differs from upstream.' }
           if ((Get-Item $apk).Length -lt 1000000) { throw 'APK is unexpectedly small.' }
           Write-Host $signature
-          Write-Host "Verified GOG APK identity, upstream launcher/audio source integrity, and minimal source diff."
+          Write-Host "Verified package identity and pristine upstream launcher/audio/runtime files."
           Get-FileHash $apk -Algorithm SHA256
 
-      - name: Publish GOG APK artifact
+      - name: Publish APK and PE audit report
         uses: actions/upload-artifact@v4
         with:
-          name: Fallout-GOG-Android-APK
-          path: port/Fallout-debug.apk
+          name: Fallout-GOG-Android-Clean-0.10.3
+          path: |
+            port/Fallout-debug.apk
+            gog-pe-audit.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
-      - name: Publish the required 32-bit DirectX DLL separately
+      - name: Publish required x86 DirectX DLL separately
         uses: actions/upload-artifact@v4
         with:
-          name: Fallout-GOG-Required-D3DX9
+          name: Fallout-GOG-Required-D3DX9-Clean
           path: game/d3dx9_38.dll
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
