@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 import sys
 
 import pefile
 
 ROOT = Path(__file__).resolve().parents[1]
+PORT = ROOT / "port"
 GAME_DIR = ROOT / "game"
 MODULES = (
     ("FalloutNV.exe", None, "exe"),
@@ -58,6 +60,34 @@ def exports_of(pe):
                      if item.name else f"#{int(item.ordinal)}")
             forwarders.append(label)
     return names, ordinals, forwarders
+
+
+def dll_key(name: str) -> str:
+    name = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return name[:-4] if name.endswith(".dll") else name
+
+
+def runtime_shim_keys() -> set[tuple[str, str]]:
+    sources = []
+    runtime = PORT / "runtime"
+    for path in (*runtime.glob("*.c"), *runtime.glob("*.cpp")):
+        sources.append(path.read_text(encoding="utf-8", errors="ignore"))
+    sources.append(
+        (ROOT / "tools/gog_compat/runtime/gog_registry.c").read_text(
+            encoding="utf-8", errors="ignore"
+        )
+    )
+    source = "\\n".join(sources)
+    result: set[tuple[str, str]] = set()
+    for dll, symbol in re.findall(
+        r'\\{\\s*"([^"]+)"\\s*,\\s*"([^"]+)"\\s*,', source
+    ):
+        result.add((dll_key(dll), symbol.lower()))
+    for dll, symbol in re.findall(
+        r'S\\(\\s*"([^"]+)"\\s*,\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*\\)', source
+    ):
+        result.add((dll_key(dll), symbol.lower()))
+    return result
 
 
 def find_input(name: str) -> Path:
@@ -163,6 +193,22 @@ def main() -> int:
         else:
             galaxy_internal.append(item["symbol"])
 
+    native_dlls = {filename.lower() for filename, _, _ in MODULES}
+    registered_shims = runtime_shim_keys()
+    unmapped_external = []
+    for filename, module in modules.items():
+        for item in module["imports"]:
+            if item["dll"] in native_dlls:
+                continue
+            key = (dll_key(item["dll"]), item["symbol"].lower())
+            if key not in registered_shims:
+                unmapped_external.append({
+                    "module": filename,
+                    "dll": item["dll"],
+                    "symbol": item["symbol"],
+                    "delay": item["delay"],
+                })
+
     # load_pe resolves imports as each image is loaded. Every provider must
     # therefore appear before the importing module in the startup order.
     order = [filename.lower() for filename, _, _ in MODULES[1:]]
@@ -185,6 +231,7 @@ def main() -> int:
         "modules": modules,
         "falloutnv_galaxywrp_imports": wrapper_internal,
         "galaxywrp_galaxy_imports": galaxy_internal,
+        "unmapped_external_imports": unmapped_external,
         "errors": errors,
     }
     args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -198,6 +245,9 @@ def main() -> int:
         )
     print(f"  FalloutNV -> GalaxyWrp: {len(wrapper_internal)} imports resolved")
     print(f"  GalaxyWrp -> Galaxy: {len(galaxy_internal)} imports resolved")
+    print(f"  external imports without a matching runtime shim registration: {len(unmapped_external)}")
+    for item in unmapped_external:
+        print(f"    {item['module']}: {item['dll']}!{item['symbol']}")
     if errors:
         print("Audit failures:")
         for error in errors:
