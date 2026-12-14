@@ -102,8 +102,19 @@ def main() -> None:
     exe = ROOT / "game/FalloutNV.exe"
     if not exe.is_file():
         raise SystemExit("game/FalloutNV.exe is missing.")
+    wrapper_path = ROOT / "game/GalaxyWrp.dll"
+    if not wrapper_path.is_file():
+        raise SystemExit("game/GalaxyWrp.dll is missing; upload the original GOG wrapper DLL.")
 
     pe = pefile.PE(str(exe), fast_load=False)
+    wrapper_pe = pefile.PE(str(wrapper_path), fast_load=False)
+    if wrapper_pe.FILE_HEADER.Machine != 0x014C or wrapper_pe.OPTIONAL_HEADER.Magic != 0x10B:
+        raise SystemExit("The supplied GalaxyWrp.dll must be an x86 PE32 DLL.")
+    wrapper_exports = getattr(getattr(wrapper_pe, "DIRECTORY_ENTRY_EXPORT", None), "symbols", []) or []
+    wrapper_export_names = {
+        item.name.decode("ascii", "strict") for item in wrapper_exports if item.name is not None
+    }
+    wrapper_export_ordinals = {int(item.ordinal) for item in wrapper_exports}
     if pe.FILE_HEADER.Machine != 0x014C or pe.OPTIONAL_HEADER.Magic != 0x10B:
         raise SystemExit("The supplied FalloutNV.exe must be an x86 PE32 executable.")
 
@@ -128,12 +139,16 @@ def main() -> None:
                 imports.append(item.name.decode("ascii", "strict"))
     if not imports and not ordinals:
         raise SystemExit("No static GalaxyWrp.dll imports were found in this executable.")
-    if ordinals:
-        raise SystemExit("Unmapped GalaxyWrp ordinal imports: " +
-                         ", ".join(str(x) for x in ordinals))
-    missing = sorted(set(imports) - handled - data_exports)
+    missing_ordinals = sorted(set(ordinals) - wrapper_export_ordinals)
+    if missing_ordinals:
+        raise SystemExit("GalaxyWrp ordinal imports are not exported by the supplied wrapper: " +
+                         ", ".join(str(x) for x in missing_ordinals))
+    missing = sorted(name for name in set(imports)
+                     if name not in wrapper_export_names
+                     and name not in handled and name not in data_exports)
     if missing:
-        raise SystemExit("Dedicated GOG handlers missing for: " + ", ".join(missing))
+        raise SystemExit("GalaxyWrp imports are not exported by the wrapper or covered by an offline fallback: " +
+                         ", ".join(missing))
     required_registry = {"RegOpenKeyExA", "RegQueryValueExA"}
     missing_registry = required_registry & registry_imports
     source_registry = set(re.findall(
@@ -167,7 +182,8 @@ def main() -> None:
         raise SystemExit("Staged GOG runtime source differs from the checked-in source.")
     print("Staged translated GalaxyWrp.dll and offline fallback import handlers.")
     print("Validated static GalaxyWrp imports: " + ", ".join(sorted(set(imports))))
-    print(f"Dedicated GalaxyWrp handlers: {len(handled)}; data exports: {len(data_exports)}.")
+    print(f"Wrapper exports: {len(wrapper_export_names)} names and {len(wrapper_export_ordinals)} ordinals.")
+    print(f"Offline fallback handlers: {len(handled)} names; data exports: {len(data_exports)}.")
     print("GOG ANSI registry imports found: " + ", ".join(sorted(required_registry & registry_imports)))
 
 if __name__ == "__main__":
