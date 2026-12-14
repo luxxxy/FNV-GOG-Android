@@ -109,6 +109,16 @@ def main() -> int:
             errors.append(f"{name} has {actual_count} methods; expected {expected_count}")
     if not source_has(GOG_SOURCE, r"c->r\[2\] = \(uint32_t\)\(value >> 32\)"):
         errors.append("GOG 64-bit x86 return helper does not populate EDX")
+    if not source_has(GOG_SOURCE, r"static void gog_utils_call_result\(CPU \*c\)\s*\{[\s\S]*?ARG\(4\)[\s\S]*?RET\(0,\s*5\);"):
+        errors.append("ISteamUtils::GetAPICallResult has incorrect x86 stack cleanup")
+    if not source_has(GOG_SOURCE, r"static void gog_stats_true2\(CPU \*c\)\s*\{\s*RET\(1,\s*2\);"):
+        errors.append("ISteamUserStats two-argument methods have incorrect stack cleanup")
+    if not source_has(GOG_SOURCE, r"static void gog_stats_true4\(CPU \*c\)\s*\{\s*RET\(1,\s*4\);"):
+        errors.append("ISteamUserStats four-argument method has incorrect stack cleanup")
+    if not source_has(GOG_SOURCE, r"gog_stats_most_achieved\(CPU \*c\)\s*\{\s*RET\(0xFFFFFFFFu,\s*4\);"):
+        errors.append("ISteamUserStats::GetMostAchievedAchievementInfo has incorrect stack cleanup")
+    if not source_has(GOG_SOURCE, r"gog_stats_next_most_achieved\(CPU \*c\)\s*\{\s*RET\(0xFFFFFFFFu,\s*5\);"):
+        errors.append("ISteamUserStats::GetNextMostAchievedAchievementInfo has incorrect stack cleanup")
     shim_source = PORT / "runtime/shims.c"
     if not source_has(shim_source, r"gog_compat_init\(\);\s*#endif\s*misc_init\(\);"):
         errors.append("GOG ANSI registry overrides are not registered before generic misc shims")
