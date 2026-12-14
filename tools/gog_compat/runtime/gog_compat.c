@@ -134,9 +134,10 @@ static void gog_user_handle(CPU *c) { RET(1, 0); }
 static void gog_user_logged_on(CPU *c) { RET(1, 0); }
 /* A 64-bit CSteamID is returned in EDX:EAX on x86. */
 static void gog_user_steam_id(CPU *c) {
-    M32(ARG(0)) = 1;
-    M32(ARG(0) + 4) = 0x01100001u;
-    RET(ARG(0), 1);
+    /* CSteamID is a 64-bit scalar returned in EDX:EAX on x86 thiscall.
+       There is no hidden output pointer and no stack argument to pop. */
+    c->r[2] = 0x01100001u;
+    RETC(1);
 }
 static const ShimFn k_user_methods[] = {
     gog_user_handle, gog_user_logged_on, gog_user_steam_id
@@ -151,18 +152,76 @@ static void gog_apps_language(CPU *c) {
     RET(value, 0);
 }
 static void gog_apps_subscribed_app(CPU *c) { RET(1, 1); }
+static void gog_apps_dlc_installed(CPU *c) { RET(1, 1); }
+static void gog_apps_earliest_purchase(CPU *c) { RET(0, 1); }
+static void gog_apps_free_weekend(CPU *c) { RETC(0); }
+static const struct { uint32_t id; const char *name; } g_gog_dlcs[] = {
+    {22470, "Dead Money"}, {22471, "Honest Hearts"},
+    {22472, "Old World Blues"}, {22473, "Lonesome Road"},
+    {22474, "Courier's Stash"}, {22475, "Gun Runners' Arsenal"}
+};
+static void gog_apps_dlc_count(CPU *c) { RET(6, 0); }
+static void gog_apps_dlc_data(CPU *c) {
+    uint32_t index = ARG(0), name = ARG(3), capacity = ARG(4);
+    if (index >= sizeof(g_gog_dlcs) / sizeof(g_gog_dlcs[0])) RET(0, 5);
+    if (ARG(1)) M32(ARG(1)) = g_gog_dlcs[index].id;
+    if (ARG(2)) M8(ARG(2)) = 1;
+    if (name && capacity) snprintf(GSTR(name), capacity, "%s", g_gog_dlcs[index].name);
+    RET(1, 5);
+}
+static void gog_apps_install_dlc(CPU *c) { RET(0, 1); }
+static void gog_apps_uninstall_dlc(CPU *c) { RET(0, 1); }
+static void gog_apps_request_proof_key(CPU *c) { RET(0, 1); }
 static const ShimFn k_apps_methods[] = {
     gog_apps_true, gog_apps_false, gog_apps_false, gog_apps_false,
-    gog_apps_language, gog_apps_language, gog_apps_subscribed_app
+    gog_apps_language, gog_apps_language, gog_apps_subscribed_app,
+    gog_apps_dlc_installed, gog_apps_earliest_purchase, gog_apps_free_weekend,
+    gog_apps_dlc_count, gog_apps_dlc_data, gog_apps_install_dlc,
+    gog_apps_uninstall_dlc, gog_apps_request_proof_key
 };
 
 /* ---- ISteamUtils ---- */
-static void gog_utils_zero(CPU *c) { RET(0, 0); }
-static void gog_utils_universe(CPU *c) { RET(1, 0); }
-static void gog_utils_app_id(CPU *c) { RET(22380, 0); }
+static void gog_utils_zero(CPU *c) { RETC(0); }
+static void gog_utils_universe(CPU *c) { RETC(1); }
+static void gog_utils_app_id(CPU *c) { RETC(22380); }
+static void gog_utils_ip_country(CPU *c) {
+    static uint32_t value;
+    if (!value) value = gstrdup("");
+    RETC(value);
+}
+static void gog_utils_image_size(CPU *c) {
+    if (ARG(1)) M32(ARG(1)) = 0;
+    if (ARG(2)) M32(ARG(2)) = 0;
+    RET(0, 3);
+}
+static void gog_utils_image_rgba(CPU *c) { RET(0, 3); }
+static void gog_utils_cser_ip_port(CPU *c) {
+    if (ARG(0)) M32(ARG(0)) = 0;
+    if (ARG(1)) M16(ARG(1)) = 0;
+    RET(0, 2);
+}
+static void gog_utils_battery(CPU *c) { RETC(255); }
+static void gog_utils_overlay_position(CPU *c) { RET(0, 1); }
+static void gog_utils_call_completed(CPU *c) {
+    if (ARG(2)) M8(ARG(2)) = 0;
+    RET(0, 3);
+}
+static void gog_utils_call_failure(CPU *c) { RET(0, 2); }
+static void gog_utils_call_result(CPU *c) {
+    if (ARG(5)) M8(ARG(5)) = 0;
+    RET(0, 6);
+}
+static void gog_utils_warning_hook(CPU *c) { RET(0, 1); }
+static void gog_utils_steam_language(CPU *c) { gog_apps_language(c); }
 static const ShimFn k_utils_methods[] = {
     gog_utils_zero, gog_utils_zero, gog_utils_universe, gog_utils_zero,
-    NULL, NULL, NULL, NULL, NULL, gog_utils_app_id
+    gog_utils_ip_country, gog_utils_image_size, gog_utils_image_rgba,
+    gog_utils_cser_ip_port, gog_utils_battery, gog_utils_app_id,
+    gog_utils_overlay_position, gog_utils_call_completed,
+    gog_utils_call_failure, gog_utils_call_result, gog_utils_zero,
+    gog_utils_zero, gog_utils_warning_hook, gog_utils_zero,
+    gog_utils_zero, gog_utils_zero, gog_utils_zero, gog_utils_zero,
+    gog_utils_zero, gog_utils_steam_language
 };
 
 /* ---- ISteamUserStats ---- */
@@ -179,11 +238,25 @@ static void gog_stats_get_achievement(CPU *c) {
     if (ARG(1)) M8(ARG(1)) = 0;
     RET(1, 2);
 }
+static void gog_stats_get_display_attribute(CPU *c) {
+    static uint32_t value;
+    if (!value) value = gstrdup("");
+    RET(value, 2);
+}
+static void gog_stats_num_achievements(CPU *c) { RETC(0); }
+static void gog_stats_achievement_name(CPU *c) {
+    static uint32_t value;
+    if (!value) value = gstrdup("");
+    RET(value, 1);
+}
+static void gog_stats_indicate_progress(CPU *c) { RET(1, 3); }
 static const ShimFn k_stats_methods[] = {
     gog_stats_true, gog_stats_false2, gog_stats_false2, gog_stats_false2,
     gog_stats_false2, gog_stats_false4, gog_stats_get_achievement,
     gog_stats_set_achievement, gog_stats_false1, gog_stats_false3,
-    gog_stats_true, gog_stats_false1, gog_stats_false2, gog_stats_false3
+    gog_stats_true, gog_stats_false1, gog_stats_get_display_attribute,
+    gog_stats_num_achievements, gog_stats_achievement_name,
+    gog_stats_indicate_progress, gog_stats_false1
 };
 
 /* ---- ISteamRemoteStorage: local-only files, no cloud/network dependency ---- */
@@ -282,21 +355,62 @@ static void gog_rs_quota(CPU *c) {
 static void gog_rs_cloud_enabled(CPU *c) { RET(1, 0); }
 static void gog_rs_set_cloud_disabled(CPU *c) { RET(0, 1); }
 static const ShimFn k_storage_methods[] = {
+    /* ISteamRemoteStorage method order from the x86 Steamworks ABI:
+       FileWrite, FileRead, FileForget, FileDelete, FileShare, FileExists,
+       FilePersisted, GetFileSize, GetFileTimestamp, GetSyncPlatforms,
+       GetFileCount, GetFileNameAndSize, GetQuota, cloud enabled/account,
+       cloud enabled/app, SetCloudEnabledForApp. */
     gog_rs_write, gog_rs_read, gog_rs_forget, gog_rs_delete, gog_rs_share,
-    gog_rs_sync_platforms, gog_rs_exists, gog_rs_persisted, gog_rs_size,
-    gog_rs_timestamp, gog_rs_get_sync_platforms, gog_rs_count,
-    gog_rs_name_and_size, gog_rs_quota, gog_rs_cloud_enabled,
-    gog_rs_cloud_enabled, gog_rs_set_cloud_disabled
+    gog_rs_exists, gog_rs_persisted, gog_rs_size, gog_rs_timestamp,
+    gog_rs_get_sync_platforms, gog_rs_count, gog_rs_name_and_size,
+    gog_rs_quota, gog_rs_cloud_enabled, gog_rs_cloud_enabled,
+    gog_rs_set_cloud_disabled
 };
 
 /* ---- ISteamFriends: local identity, no network-backed friends ---- */
 static void gog_friends_name(CPU *c) {
     static uint32_t value;
     if (!value) value = gstrdup("Player");
-    RET(value, 0);
+    RETC(value);
 }
+static void gog_friends_state(CPU *c) { RETC(0); }
+static void gog_friends_count(CPU *c) { RET(0, 1); }
+static void gog_friends_id_by_index(CPU *c) { c->r[2] = 0; RET(0, 2); }
+static void gog_friends_csteamid_zero2(CPU *c) { RET(0, 2); }
+static void gog_friends_csteamid_zero3(CPU *c) { RET(0, 3); }
+static void gog_friends_csteamid_zero5(CPU *c) { RET(0, 5); }
+static void gog_friends_group_count(CPU *c) { RETC(0); }
+static void gog_friends_group_index(CPU *c) { RET(0, 1); }
+static void gog_friends_group_name(CPU *c) {
+    static uint32_t value;
+    if (!value) value = gstrdup("");
+    RET(value, 1);
+}
+static void gog_friends_group_members(CPU *c) { RET(0, 1); }
+static void gog_friends_group_members_list(CPU *c) { RET(0, 3); }
+static void gog_friends_has_friend(CPU *c) { RET(0, 3); }
+static void gog_friends_clan_count(CPU *c) { RETC(0); }
+static void gog_friends_clan_index(CPU *c) { c->r[2] = 0; RET(0, 1); }
+static void gog_friends_clan_name(CPU *c) {
+    static uint32_t value;
+    if (!value) value = gstrdup("");
+    RET(value, 2);
+}
+static void gog_friends_clan_activity(CPU *c) { RET(0, 5); }
 static const ShimFn k_friends_methods[] = {
-    gog_friends_name
+    gog_friends_name, gog_friends_state, gog_friends_count,
+    gog_friends_id_by_index, gog_friends_csteamid_zero2,
+    gog_friends_csteamid_zero2, gog_friends_csteamid_zero2,
+    gog_friends_csteamid_zero3, gog_friends_csteamid_zero3,
+    gog_friends_csteamid_zero2, gog_friends_csteamid_zero2,
+    gog_friends_group_count, gog_friends_group_index,
+    gog_friends_group_name, gog_friends_group_members,
+    gog_friends_group_members_list, gog_friends_has_friend,
+    gog_friends_clan_count, gog_friends_clan_index,
+    gog_friends_clan_name, gog_friends_clan_name,
+    gog_friends_clan_activity, gog_friends_csteamid_zero3,
+    gog_friends_csteamid_zero2, gog_friends_csteamid_zero3,
+    gog_friends_csteamid_zero3
 };
 
 /* ISteamClient016 vtable. Getters return the same local-only interface
