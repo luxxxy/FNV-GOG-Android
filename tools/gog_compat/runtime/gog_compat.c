@@ -367,6 +367,8 @@ static const ShimFn k_utils_methods[] = {
 
 /* ---- ISteamUserStats: SteamUserStats interface, offline/local result model ---- */
 static void gog_stats_true(CPU *c) { RET(1, 0); }
+static void gog_stats_true2(CPU *c) { RET(1, 2); }
+static void gog_stats_true4(CPU *c) { RET(1, 4); }
 static void gog_stats_clear_achievement(CPU *c) { RET(1, 1); }
 static void gog_stats_false2(CPU *c) { RET(0, 2); }
 static void gog_stats_set_achievement(CPU *c) {
@@ -417,8 +419,8 @@ static void gog_stats_upload_score(CPU *c) { GOG_RET64(0, 6); }
 static void gog_stats_attach_ugc(CPU *c) { GOG_RET64(0, 4); }
 static void gog_stats_current_players(CPU *c) { GOG_RET64(0, 0); }
 static void gog_stats_global_percentages(CPU *c) { GOG_RET64(0, 0); }
-static void gog_stats_most_achieved(CPU *c) { RET(0xFFFFFFFFu, 3); }
-static void gog_stats_next_most_achieved(CPU *c) { RET(0xFFFFFFFFu, 4); }
+static void gog_stats_most_achieved(CPU *c) { RET(0xFFFFFFFFu, 4); }
+static void gog_stats_next_most_achieved(CPU *c) { RET(0xFFFFFFFFu, 5); }
 static void gog_stats_achievement_percent(CPU *c) {
     if (ARG(1)) M32(ARG(1)) = 0;
     RET(0, 2);
@@ -435,7 +437,7 @@ static void gog_stats_global_double(CPU *c) {
 static void gog_stats_global_history(CPU *c) { RET(0, 3); }
 static const ShimFn k_stats_methods[] = {
     gog_stats_true, gog_stats_false2, gog_stats_false2,
-    gog_stats_true, gog_stats_true, gog_stats_true,
+    gog_stats_true2, gog_stats_true2, gog_stats_true4,
     gog_stats_get_achievement, gog_stats_set_achievement,
     gog_stats_clear_achievement, gog_stats_get_unlock_time,
     gog_stats_true, gog_stats_get_icon, gog_stats_get_display_attribute,
