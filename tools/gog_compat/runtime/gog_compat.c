@@ -11,6 +11,7 @@
 #include "rt.h"
 #include "game.h"
 #include <string.h>
+#include <ctype.h>
 #include <strings.h>
 #include <sys/stat.h>
 #include <dirent.h>
