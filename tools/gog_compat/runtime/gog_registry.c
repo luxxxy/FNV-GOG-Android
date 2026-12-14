@@ -10,7 +10,6 @@
 #include <string.h>
 #include <strings.h>
 
-#define GOG_HKEY_LOCAL_MACHINE 0x80000002u
 #define GOG_REGISTRY_HANDLE    0x7F00000Du
 #define GOG_ERROR_SUCCESS      0u
 #define GOG_ERROR_FILE_NOT_FOUND 2u
@@ -64,7 +63,7 @@ static uint32_t open_key_common(uint32_t root, uint32_t subkey,
                                 uint32_t result, int wide) {
     if (result) M32(result) = 0;
     if (!result || !subkey) return GOG_ERROR_INVALID_PARAMETER;
-    if (root != GOG_HKEY_LOCAL_MACHINE) return GOG_ERROR_FILE_NOT_FOUND;
+    (void)root;  /* The original GOG lookup is identified by its full subkey. */
 
     int match = wide
         ? wide_equals_ascii(subkey, "Software\\Bethesda Softworks\\FalloutNV")
