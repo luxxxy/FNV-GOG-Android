@@ -1,0 +1,783 @@
+diff --git a/android/app/jni/CMakeLists.txt b/android/app/jni/CMakeLists.txt
+index 148e378..9a2ba51 100644
+--- a/android/app/jni/CMakeLists.txt
++++ b/android/app/jni/CMakeLists.txt
+@@ -9,5 +9,7 @@ set(SDL_SHARED ON CACHE BOOL "" FORCE)
+ set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+ set(SDL_TEST OFF CACHE BOOL "" FORCE)
+ add_subdirectory(SDL2)
++add_subdirectory(../../../../gpu-driver-src ${CMAKE_CURRENT_BINARY_DIR}/adrenotools)
+ add_subdirectory(dxvk)
++target_link_libraries(dxvk_d3d9 PRIVATE adrenotools dl)
+ add_subdirectory(game)
+diff --git a/android/app/jni/dxvk/src/vulkan/vulkan_loader.cpp b/android/app/jni/dxvk/src/vulkan/vulkan_loader.cpp
+index faa5155..0f0cc02 100644
+--- a/android/app/jni/dxvk/src/vulkan/vulkan_loader.cpp
++++ b/android/app/jni/dxvk/src/vulkan/vulkan_loader.cpp
+@@ -1,8 +1,26 @@
+ #include "vulkan_loader.h"
++#include <adrenotools/driver.h>
++#include <cstdlib>
++#include <dlfcn.h>
++#include <android/log.h>
+ 
+ namespace dxvk::vk {
+ 
+-  static const PFN_vkGetInstanceProcAddr GetInstanceProcAddr = vkGetInstanceProcAddr;
++  static PFN_vkGetInstanceProcAddr selectedLoader() {
++    const char* lib = std::getenv("NV_DRIVER_LIB");
++    if (lib && *lib) {
++      void* handle = adrenotools_open_libvulkan(RTLD_NOW, ADRENOTOOLS_DRIVER_CUSTOM,
++          std::getenv("NV_DRIVER_CACHE"), std::getenv("NV_DRIVER_HOOKS"),
++          std::getenv("NV_DRIVER_DIR"), lib, nullptr, nullptr);
++      if (handle) {
++        auto get = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(handle,"vkGetInstanceProcAddr"));
++        if (get && get(nullptr,"vkCreateInstance")) return get;
++      }
++      __android_log_print(ANDROID_LOG_WARN, "Fallout", "GPU driver unavailable. Using system Vulkan.");
++    }
++    return vkGetInstanceProcAddr;
++  }
++  static const PFN_vkGetInstanceProcAddr GetInstanceProcAddr = selectedLoader();
+ 
+   PFN_vkVoidFunction LibraryLoader::sym(const char* name) const {
+     return dxvk::vk::GetInstanceProcAddr(nullptr, name);
+diff --git a/android/app/src/main/java/com/tj/oblivion/LauncherActivity.java b/android/app/src/main/java/com/tj/oblivion/LauncherActivity.java
+index 7668e9e..da3b1ac 100644
+--- a/android/app/src/main/java/com/tj/oblivion/LauncherActivity.java
++++ b/android/app/src/main/java/com/tj/oblivion/LauncherActivity.java
+@@ -119,7 +119,7 @@ public class LauncherActivity extends Activity {
+ 
+     private TextView text(LinearLayout parent, String s, int sp, boolean bold) {
+         TextView t = new TextView(this);
+-        t.setText(s);
++        t.setText(tr(s));
+         t.setTextSize(sp);
+         t.setTextColor(Color.rgb(230, 225, 210));
+         if (bold) t.setTypeface(null, android.graphics.Typeface.BOLD);
+@@ -133,15 +133,17 @@ public class LauncherActivity extends Activity {
+         row.setOrientation(LinearLayout.HORIZONTAL);
+         row.setGravity(Gravity.CENTER_VERTICAL);
+         TextView t = new TextView(this);
+-        t.setText(label);
++        t.setText(tr(label));
+         t.setTextSize(16);
+         t.setTextColor(Color.rgb(230, 225, 210));
+         row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
++        items=items.clone();
++        for(int i=0;i<items.length;i++) items[i]=tr(items[i]);
+         Spinner s = new Spinner(this);
+         ArrayAdapter<String> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
+         a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+         s.setAdapter(a);
+-        s.setSelection(Math.min(prefs.getInt(key, def), items.length - 1));
++        s.setSelection(Math.max(0,Math.min(prefs.getInt(key, def), items.length - 1)));
+         row.addView(s, new LinearLayout.LayoutParams(dp(180), ViewGroup.LayoutParams.WRAP_CONTENT));
+         parent.addView(row);
+         spinners.put(key, s);
+@@ -150,7 +152,7 @@ public class LauncherActivity extends Activity {
+ 
+     private CheckBox check(LinearLayout parent, String key, String label, boolean def) {
+         CheckBox c = new CheckBox(this);
+-        c.setText(label);
++        c.setText(tr(label));
+         c.setTextSize(16);
+         c.setTextColor(Color.rgb(230, 225, 210));
+         c.setChecked(prefs.getBoolean(key, def));
+@@ -159,33 +161,107 @@ public class LauncherActivity extends Activity {
+         return c;
+     }
+ 
++    private final String[] padNames={"A","B","X","Y","LB","RB","Start","Back","LS","RS","D-pad ↑","D-pad ↓","D-pad ←","D-pad →","LT","RT","LS ←","LS →","LS ↓","LS ↑","RS ←","RS →","RS ↓","RS ↑"};
++    private final String[] tabs={"Files","Graphics","Input/Output","Mods","Drivers"};
++    private final String[] languages={"English","Español","Português","简体中文","日本語","Polski"};
++    private final List<LinearLayout> pages=new ArrayList<>();
++    private final List<Button> nav=new ArrayList<>();
++    private int selectedTab, capture=-1, locale;
++    private ScrollView scroll;
++    private LinearLayout mods, drivers;
++    private PluginOrder order;
++    private String scanned;
++    private android.app.AlertDialog prompt;
++
++    private String tr(String s) { return Labels.get(s,locale); }
++    private void note(String s) { android.widget.Toast.makeText(this,s,android.widget.Toast.LENGTH_LONG).show(); }
++    private Button action(LinearLayout parent,String name,Runnable r) {
++        Button b=new Button(this);
++        b.setAllCaps(false);
++        b.setText(tr(name));
++        b.setTextSize(15);
++        b.setOnClickListener(v->r.run());
++        parent.addView(b);
++        return b;
++    }
++    private LinearLayout row(LinearLayout parent) {
++        LinearLayout l=new LinearLayout(this);
++        l.setOrientation(LinearLayout.HORIZONTAL);
++        l.setGravity(Gravity.CENTER_VERTICAL);
++        parent.addView(l,new LinearLayout.LayoutParams(-1,-2));
++        return l;
++    }
++    private void grow(View v) { v.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1)); }
++    private void changeTab(int n) {
++        selectedTab=n;
++        if(n==3) scan();
++        if(n==4) driverList();
++        for(int i=0;i<tabs.length;i++){
++            pages.get(i).setVisibility(n==i?View.VISIBLE:View.GONE);
++            nav.get(i).setTextColor(n==i?0xff191b19:0xffe6e3d9);
++            nav.get(i).setBackgroundColor(n==i?0xffedc776:0xff35352f);
++        }
++        scroll.scrollTo(0,0);
++    }
+     private void buildUi() {
+-        ScrollView sv = new ScrollView(this);
+-        sv.setBackgroundColor(Color.rgb(24, 22, 20));
+-        LinearLayout root = new LinearLayout(this);
+-        root.setOrientation(LinearLayout.VERTICAL);
+-        root.setPadding(dp(24), dp(16), dp(24), dp(24));
+-        sv.addView(root);
+-
+-        text(root, BuildConfig.LAUNCHER_TITLE, 28, true);
+-        text(root, "Developed by Toby Tomkinson.", 14, false);
+-        text(root, "Only from github.com/ttom795/Oblivion_Android. A copy from any other source is unauthorized.", 14, false);
+-
+-        text(root, "Game folder", 20, true);
+-
+-        folderText = text(root, "", 14, false);
+-        folderStatus = text(root, "", 14, false);
+-        Button pick = new Button(this);
+-        pick.setText("Choose " + BuildConfig.GAME_NAME + " folder");
+-        pick.setOnClickListener(v -> {
+-            /* the game reads the folder with plain file calls: ask for file
+-             * access first (only shown once), then pick */
+-            if (hasStorage()) openPicker();
+-            else { pendingPick = true; requestStorage(); }
++        locale=prefs.getInt("ui",0);
++        LinearLayout panel=new LinearLayout(this);
++        panel.setBackgroundColor(0xff181814);
++        panel.setOrientation(LinearLayout.VERTICAL);
++        panel.setPadding(dp(16),dp(4),dp(16),dp(6));
++        LinearLayout head=row(panel);
++        TextView title=text(head,BuildConfig.GAME_NAME,20,true);
++        title.setTextColor(0xffedc776);
++        grow(title);
++        action(head,languages[locale],()->new android.app.AlertDialog.Builder(this)
++            .setTitle("Language").setItems(languages,(dlg,n)->{
++                if(n!=locale) {
++                    saveChoices();
++                    prefs.edit().putInt("ui",n).apply();
++                    locale=n;
++                    pages.clear(); nav.clear(); spinners.clear(); checks.clear();
++                    buildUi(); refreshFolder();
++                }
++            }).show());
++        playButton=action(head,"Play",this::play);
++        playButton.setTextSize(18);
++        playButton.setTextColor(0xff171912);
++        playButton.setBackgroundColor(0xffe8c06d);
++        LinearLayout bar=row(panel);
++        scroll=new ScrollView(this);
++        panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
++        LinearLayout stack=new LinearLayout(this);
++        stack.setOrientation(LinearLayout.VERTICAL);
++        scroll.addView(stack);
++        for(int i=0;i<tabs.length;i++){
++            final int t=i;
++            Button b=action(bar,tabs[i],()->changeTab(t));
++            b.setMinWidth(0); b.setMinimumWidth(0);
++            b.setPadding(dp(2),dp(3),dp(2),dp(3));
++            b.setTextSize(14);
++            grow(b);
++            nav.add(b);
++            LinearLayout body=new LinearLayout(this);
++            body.setOrientation(LinearLayout.VERTICAL);
++            body.setPadding(dp(8),dp(6),dp(8),dp(12));
++            pages.add(body); stack.addView(body);
++        }
++        LinearLayout root=pages.get(0);
++        text(root,"Game folder",19,true);
++        folderText=text(root,"",14,false);
++        folderStatus=text(root,"",15,true);
++        action(root,"Choose New Vegas folder",()->{
++            if(hasStorage()) openPicker();
++            else { pendingPick=true; requestStorage(); }
+         });
+-        root.addView(pick);
+-
+-        text(root, "Options", 20, true);
++        action(root,"Data files",()->changeTab(3));
++        spinner(root,"gameLang","Game language",new String[]{"Game default","English","Français","Deutsch","Italiano","Español","Polski","Русский","Čeština","日本語"},0);
++        text(root,"Requires matching language files in Data.",13,false);
++        text(root,"Fallout Recompiled  ·  0.10.4  ·  New Vegas GOG",14,true);
++        text(root,"Unofficial GOG build based on Toby Tomkinson’s Fallout for Android.",13,false);
++
++        root=pages.get(1);
++        text(root,"Display",18,true);
+         Spinner aspect = spinner(root, "aspect", "Aspect ratio", ASPECTS, 0);
+         int[][] m = modes(aspect.getSelectedItemPosition());
+         Spinner res = spinner(root, "res", "Resolution", modeNames(m), defaultMode(m));
+@@ -208,31 +284,254 @@ public class LauncherActivity extends Activity {
+             @Override public void onNothingSelected(AdapterView<?> p) {}
+         });
+         prefs.edit().putInt("aspectShown", aspect.getSelectedItemPosition()).apply();
+-        spinner(root, "aa", "Antialiasing", AA, 0);
+-        spinner(root, "texq", "Texture size", TEXQ, 1);
+-        spinner(root, "shadow", "Shadow map size", SHADOW, 0);
+-        spinner(root, "fade", "Object fade distance", FADE, 0);
+-        check(root, "shadows", "Actor shadows", false);
+-        check(root, "grass", "Grass", false);
+-        check(root, "water", "Water reflections", false);
+-        check(root, "bloom", "Bloom", false);
+-        check(root, "hdr", "HDR (slow)", false);
+-        check(root, "distant", "Distant land and buildings", true);
+-        check(root, "skipvid", "Skip startup videos (recommended until Bink is confirmed working)", true);
+-        check(root, "vsync", "Vertical sync", true);
+-        check(root, "touch", "Touch controls (disabled in this build: use a controller)", false);
+-        check(root, "nintendo", "Nintendo button layout (A/B, X/Y swapped)", false);
+-
+-        playButton = new Button(this);
+-        playButton.setText("Play");
+-        playButton.setTextSize(22);
+-        playButton.setOnClickListener(v -> play());
+-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64));
+-        lp.topMargin = dp(16);
+-        root.addView(playButton, lp);
+-        setContentView(sv);
++        spinner(root,"cap","Frame rate cap",new String[]{"Unlimited","15 FPS","30 FPS","45 FPS","60 FPS","90 FPS","120 FPS"},0);
++        check(root,"fps","FPS counter",false);
++        check(root,"vsync","Vertical sync",true);
++        text(root,"Quality",18,true);
++        Spinner preset=spinner(root,"preset","Detail preset",new String[]{"Custom","Low","Medium","High","Ultra"},0);
++        action(root,"Reapply preset",()->applyPreset(sel("preset")));
++        spinner(root,"aa","Antialiasing",AA,0);
++        spinner(root,"af","Anisotropic filtering",new String[]{"Game default","Off","2x","4x","8x","16x"},0);
++        spinner(root,"texq","Texture size",TEXQ,1);
++        spinner(root,"shadow","Shadow map size",SHADOW,0);
++        spinner(root,"fade","Object fade distance",FADE,0);
++        check(root,"shadows","Actor shadows",false);
++        check(root,"grass","Grass",false);
++        check(root,"water","Water reflections",false);
++        check(root,"bloom","Bloom",false);
++        check(root,"hdr","HDR",false);
++        check(root,"distant","Distant land and buildings",true);
++        check(root,"skipvid","Skip startup videos",true);
++        preset.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
++            int last=prefs.getInt("preset",0);
++            public void onItemSelected(AdapterView<?> v, View w, int p, long id) {
++                if(p!=last) { last=p; applyPreset(p); }
++            }
++            public void onNothingSelected(AdapterView<?> v) {}
++        });
++        root=pages.get(2);
++        text(root,"Controls",18,true);
++        check(root,"touch","Touch controls",false);
++        check(root,"hidepad","Hide touch controls with a controller",false);
++        spinner(root,"look","Look sensitivity",new String[]{"50%","75%","100%","125%","150%","200%"},2);
++        check(root,"nintendo","Nintendo button layout",false);
++        check(root,"digital","D-pad movement without analog sticks",false);
++        action(root,"Controller mapping",this::remap);
++        text(root,"Gyro aiming",18,true);
++        spinner(root,"gyro","Gyroscope",new String[]{"Off","Always","While aiming"},0);
++        spinner(root,"gain","Gyro sensitivity",new String[]{"50%","75%","100%","125%","150%","200%"},2);
++        check(root,"invertX","Invert horizontal axis",false);
++        check(root,"invertY","Invert vertical axis",false);
++        if(!getPackageManager().hasSystemFeature(PackageManager.FEATURE_SENSOR_GYROSCOPE)) {
++            spinners.get("gyro").setEnabled(false);
++            text(root,"Gyroscope unavailable on this device.",14,false);
++        }
++        text(root,"Audio",18,true);
++        spinner(root,"backend","Audio output",new String[]{"SDL default","Android AudioTrack","AAudio","OpenSL ES"},0);
++        mods=pages.get(3); drivers=pages.get(4);
++        spinner(drivers,"gpu","GPU vendor reported to game",new String[]{"Game default","NVIDIA GeForce","Device GPU","AMD Radeon","Intel"},0);
++        LinearLayout items=new LinearLayout(this);
++        items.setOrientation(LinearLayout.VERTICAL);
++        drivers.addView(items);
++        drivers=items;
++        setContentView(panel);
++        changeTab(selectedTab);
++    }
++
++    private void applyPreset(int n) {
++        if(n<1 || n>4) return;
++        int[] values=new int[][]{{0,1,0,0,0},{0,2,1,1,1},{1,4,2,1,2},{2,5,2,2,2}}[n-1];
++        String[] keys={"aa","af","texq","shadow","fade"};
++        for(int i=0;i<keys.length;i++) spinners.get(keys[i]).setSelection(values[i]);
++        checks.get("grass").setChecked(n>=2);
++        checks.get("distant").setChecked(n>=2);
++        checks.get("shadows").setChecked(n>=3);
++        checks.get("water").setChecked(n>=3);
++        checks.get("hdr").setChecked(n>=3);
++        checks.get("bloom").setChecked(n==2);
+     }
+ 
++    private void remap() {
++        String[] lines=new String[padNames.length+1];
++        for(int i=0;i<padNames.length;i++) {
++            int source=0;
++            while(source<padNames.length && prefs.getInt("pad"+source,source)!=i) source++;
++            lines[i]=padNames[i]+"     ←     "+(source<padNames.length?padNames[source]:"—");
++        }
++        lines[padNames.length]=tr("Reset mapping");
++        new android.app.AlertDialog.Builder(this).setTitle(tr("Controller mapping")).setItems(lines,(dlg,n)->{
++            if(n==padNames.length) {
++                SharedPreferences.Editor e=prefs.edit();
++                for(int i=0;i<n;i++) e.remove("pad"+i);
++                e.apply(); remap(); return;
++            }
++            capture=n;
++            prompt=new android.app.AlertDialog.Builder(this).setTitle(padNames[n])
++                .setMessage(tr("Press a button or move a stick."))
++                .setNegativeButton(android.R.string.cancel,null)
++                .setOnDismissListener(d->capture=-1)
++                .setOnKeyListener((d,k,event)->{
++                    if(event.getAction()!=android.view.KeyEvent.ACTION_DOWN || event.getRepeatCount()!=0) return false;
++                    int[] codes={96,97,99,100,102,103,108,109,106,107,19,20,21,22,104,105};
++                    for(int i=0;i<codes.length;i++) if(k==codes[i]) {bind(i);return true;}
++                    return false;
++                }).create();
++            prompt.show();
++            prompt.getWindow().getDecorView().setOnGenericMotionListener((v,e)->motion(e));
++        }).show();
++    }
++    private boolean motion(android.view.MotionEvent e) {
++        if(capture<0) return false;
++        int[] axis={0,1,11,14,15,16,17,18,23,22};
++        int[] minus={16,19,20,23,12,10,14,15,14,15}, plus={17,18,21,22,13,11,14,15,14,15};
++        for(int i=0;i<axis.length;i++) {
++            float a=e.getAxisValue(axis[i]);
++            if(Math.abs(a)>0.75f) {bind(a<0?minus[i]:plus[i]); return true;}
++        }
++        return false;
++    }
++    private void bind(int source) {
++        int old=prefs.getInt("pad"+source,source);
++        SharedPreferences.Editor edit=prefs.edit();
++        for(int i=0;i<padNames.length;i++) if(prefs.getInt("pad"+i,i)==capture) edit.putInt("pad"+i,old);
++        edit.putInt("pad"+source,capture).apply();
++        prompt.dismiss();
++        remap();
++    }
++    @Override public boolean onKeyDown(int code, android.view.KeyEvent e) {
++        if(code==android.view.KeyEvent.KEYCODE_BUTTON_START && playButton.isEnabled()) {play();return true;}
++        return super.onKeyDown(code,e);
++    }
++    private void scan() {
++        String path=prefs.getString("folder",null);
++        if(path==null){ mods.removeAllViews(); text(mods,"Choose New Vegas folder",16,true); return; }
++        if(order==null || !path.equals(scanned)) {
++            try { order=new PluginOrder(new File(path)); scanned=path; }
++            catch(Exception e) { order=null; mods.removeAllViews(); text(mods,e.getMessage(),16,true); return; }
++        }
++        drawPlugins();
++    }
++    private void drawPlugins() {
++        mods.removeAllViews();
++        LinearLayout tools=row(mods);
++        grow(text(tools,"Data files",18,true));
++        action(tools,"Auto-order",()->{
++            try {order.sort();drawPlugins();}catch(Exception e){note(e.getMessage());}
++        });
++        action(tools,"Save",()->{
++            try {order.save();note(tr("Saved"));}catch(Exception e){note(e.getMessage());}
++        });
++        text(mods,"Choose active plugins. Masters load first. Loose files stay active.",14,false);
++        for(PluginOrder.Entry e:order.list) {
++            LinearLayout l=row(mods);
++            CheckBox b=new CheckBox(this);
++            String warn=e.active?order.warning(e):null;
++            b.setText(e.name+(warn==null?"":"\n"+warn));
++            b.setTextColor(warn==null?0xffefe9d8:0xffffb180);
++            b.setChecked(e.active); b.setEnabled(!e.base());
++            b.setOnClickListener(v->{ e.active=b.isChecked();order.dirty=true;drawPlugins(); });
++            l.addView(b); grow(b);
++            if(!e.base()) {
++                for(int d:new int[]{-1,1}) {
++                    int i=order.list.indexOf(e);
++                    Button move=action(l,d<0?"↑":"↓",()->{
++                        java.util.Collections.swap(order.list,i,i+d);
++                        order.dirty=true;drawPlugins();
++                    });
++                    move.setEnabled(i+d>0 && i+d<order.list.size());
++                    move.setContentDescription(e.name+(d<0?" ↑":" ↓"));
++                    move.setLayoutParams(new LinearLayout.LayoutParams(dp(54),dp(48)));
++                }
++            }
++        }
++        text(mods,"Mods in Data",18,true);
++        int count=0;
++        for(PluginOrder.Entry e:order.list) if(!e.official) {
++            count++;
++            CheckBox b=new CheckBox(this);
++            b.setText(e.name); b.setChecked(e.active);
++            b.setOnClickListener(v->{e.active=b.isChecked(); order.dirty=true;drawPlugins();});
++            mods.addView(b);
++        }
++        if(count==0) text(mods,"No additional plugins",14,false);
++        File game=new File(scanned);
++        text(mods,"NVSE",18,true);
++        text(mods,findCi(game,"nvse_1_4.dll")==null?"NVSE is not installed.":"NVSE files detected.",14,false);
++        text(mods,"This runtime cannot run NVSE or its DLL plugins.",14,false);
++        File dir=PluginOrder.find(PluginOrder.find(PluginOrder.find(game,"Data"),"NVSE"),"Plugins");
++        String[] names=dir.list();
++        if(names!=null) for(String n:names)
++            if(n.toLowerCase(java.util.Locale.ROOT).endsWith(".dll")) text(mods,n,14,false);
++        action(mods,"NVSE website",()->{
++            try {startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://nvse.silverlock.org/")));}
++            catch(Exception ex){note(ex.toString());}
++        });
++    }
++    private static final int PICK_DRIVER=9;
++    private void driverList() {
++        drivers.removeAllViews();
++        text(drivers,"Vulkan driver",18,true);
++        android.widget.RadioGroup group=new android.widget.RadioGroup(this);
++        drivers.addView(group);
++        List<GpuDrivers.Driver> choices=GpuDrivers.installed(this);
++        String current=prefs.getString("driver","");
++        GpuDrivers.Driver chosen=null;
++        for(int i=-1;i<choices.size();i++) {
++            GpuDrivers.Driver d=i<0?null:choices.get(i);
++            String key=d==null?"":d.dir.getName();
++            android.widget.RadioButton b=new android.widget.RadioButton(this);
++            b.setText(d==null?tr("System driver"):d.name);
++            group.addView(b);
++            if(key.equals(current)) { b.setChecked(true); chosen=d; }
++            b.setOnClickListener(v->{prefs.edit().putString("driver",key).apply();driverList();});
++        }
++        if(chosen==null && !current.isEmpty()) {
++            prefs.edit().remove("driver").apply(); driverList();return;
++        }
++        action(drivers,"Install driver ZIP",()->{
++            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
++            startActivityForResult(i,PICK_DRIVER);
++        });
++        if(chosen!=null) {
++            File dir=chosen.dir;
++            action(drivers,"Remove selected driver",()->new android.app.AlertDialog.Builder(this)
++                .setTitle(tr("Remove selected driver")+"?")
++                .setNegativeButton(android.R.string.cancel,null)
++                .setPositiveButton(android.R.string.ok,(dlg,n)->{
++                    prefs.edit().remove("driver").apply();GpuDrivers.remove(dir); driverList();
++                }).show());
++        }
++        text(drivers,"Custom drivers require a compatible Adreno GPU. Select System driver to revert.",14,false);
++    }
++    private void install(Uri uri) {
++        new android.app.AlertDialog.Builder(this)
++            .setTitle(tr("Install driver ZIP"))
++            .setMessage(tr("Only install a driver you trust. It runs native code in this app."))
++            .setNegativeButton(android.R.string.cancel,null)
++            .setPositiveButton(android.R.string.ok,(dlg,n)->{
++                new Thread(()->{
++                    try {
++                        GpuDrivers.Driver d=GpuDrivers.install(getApplicationContext(),uri);
++                        runOnUiThread(()->{ if(!isDestroyed()){ note(d.name);driverList(); } });
++                    } catch(Exception e) { runOnUiThread(()->note(e.toString())); }
++                }).start();
++            }).show();
++    }
++
++    private boolean windows32(File f) {
++        try(java.io.RandomAccessFile in=new java.io.RandomAccessFile(f,"r")) {
++            if(in.readUnsignedShort()!=0x4d5a) return false;
++            in.seek(60);
++            int header=Integer.reverseBytes(in.readInt()); in.seek(header);
++            if(in.readInt()!=0x50450000 || in.readUnsignedShort()!=0x4c01) return false;
++            in.seek(header+24);
++            return in.readUnsignedShort()==0x0b01;
++        }catch(Exception e){return false;}
++    }
++    @Override protected void onPause() {
++        if(prefs!=null) saveChoices();
++        super.onPause();
++    }
+     /* Storage: the app targets API 29 with legacy storage, so the normal
+      * "allow access to files" prompt gives the game plain file access. Only
+      * if this Android ignores legacy storage and the folder still can't be
+@@ -285,12 +584,16 @@ public class LauncherActivity extends Activity {
+     @Override
+     protected void onActivityResult(int req, int res, Intent data) {
+         super.onActivityResult(req, res, data);
++        if(req==PICK_DRIVER && res==RESULT_OK && data!=null && data.getData()!=null) {
++            install(data.getData()); return;
++        }
+         if (req != REQ_FOLDER || res != RESULT_OK || data == null || data.getData() == null) return;
+         String path = treeToPath(data.getData());
+         if (path == null) {
+             folderStatus.setText("That location is not a plain folder on this device; choose one on internal storage or the SD card.");
+             return;
+         }
++        if(!path.equals(scanned)) {order=null;scanned=null;}
+         prefs.edit().putString("folder", path).apply();
+         refreshFolder();
+         if (!askedAllFiles && !hasAllFiles() && unreadable(checkFolder(path))) {
+@@ -374,8 +677,11 @@ public class LauncherActivity extends Activity {
+             else if (!BuildConfig.GAME_SHA.isEmpty() && !java.util.Arrays.asList(BuildConfig.GAME_SHA.split(",")).contains(got))
+                 bad.add(exeName + " is not the tested version (SHA-1 " + got.substring(0, 8) + ")");
+         }
+-        for (String n : BuildConfig.GAME_DLLS.split(","))
+-            if (findCi(d, n) == null) bad.add(n + " missing");
++        for (String n : BuildConfig.GAME_DLLS.split(",")) {
++            File dll=findCi(d,n);
++            if (dll==null) bad.add(n+" missing");
++            else if (!windows32(dll)) bad.add(n+" must be the 32-bit Windows file");
++        }
+         return bad;
+     }
+ 
+@@ -385,9 +691,11 @@ public class LauncherActivity extends Activity {
+                 + BuildConfig.GAME_DLLS.replace(",", ", ") + ") anywhere outside Android/data, e.g. Internal storage/"
+                 + BuildConfig.GAME_INI_DIR + ", then choose it here." : path);
+         List<String> bad = checkFolder(path);
+-        folderStatus.setText(bad.isEmpty() ? "Ready" : "Not ready: " + String.join(", ", bad));
++        folderStatus.setText(bad.isEmpty() ? tr("Ready") : tr("Not ready")+" · " + String.join(", ", bad));
+         folderStatus.setTextColor(bad.isEmpty() ? Color.rgb(140, 200, 120) : Color.rgb(230, 150, 110));
+         playButton.setEnabled(bad.isEmpty());
++        playButton.setAlpha(bad.isEmpty()?1f:0.45f);
++        if(selectedTab==3) scan();
+     }
+ 
+     private void saveChoices() {
+@@ -407,6 +715,7 @@ public class LauncherActivity extends Activity {
+         File iniDir = new File(save, "Documents/My Games/" + BuildConfig.GAME_INI_DIR);
+         iniDir.mkdirs();
+         try {
++            if(order!=null && folder.equals(scanned)) order.save();
+             writePrefs(new File(folder), new File(iniDir, BuildConfig.GAME_INI));
+             // the native side builds the same mode list from this aspect (see modes())
+             int[] av = ASPECT_V[sel("aspect")];
+@@ -417,7 +726,8 @@ public class LauncherActivity extends Activity {
+                 w.write((checks.get("touch").isChecked() ? "1" : "0") + " " + (checks.get("nintendo").isChecked() ? "1" : "0") + "\n");
+             }
+         } catch (Exception ex) {
+-            folderStatus.setText("Could not write the settings: " + ex);
++            note(ex.toString());
++            folderStatus.setText("Could not write the settings · " + ex);
+             return;
+         }
+         Intent i = new Intent(this, OblivionActivity.class);
+@@ -439,8 +749,13 @@ public class LauncherActivity extends Activity {
+         put(ini, "Display", "iTexMipMapSkip", Integer.toString(TEXQ_V[sel("texq")]));
+         put(ini, "Display", "iShadowMapResolution", Integer.toString(SHADOW_V[sel("shadow")]));
+         put(ini, "Display", "iPresentInterval", checks.get("vsync").isChecked() ? "1" : "0");
++        if(sel("af")!=0) put(ini,"Display","iMaxAnisotropy",Integer.toString(new int[]{0,0,2,4,8,16}[sel("af")]));
+         String sh = checks.get("shadows").isChecked() ? "1" : "0";
+         put(ini, "Display", "bDoActorShadows", sh);
++        put(ini,"Display","bDrawShadows",sh);
++        put(ini,"Display","iActorShadowCountExt",sh.equals("0")?"0":"4");
++        put(ini,"Display","iActorShadowCountInt",sh.equals("0")?"0":"4");
++        put(ini,"Controls","bUse Joystick","1");
+         put(ini, "Display", "bShadowsOnGrass", "0");
+         put(ini, "Display", "bDoCanopyShadowPass", "0");
+         put(ini, "Display", "bDoTallGrassEffect", checks.get("grass").isChecked() ? "1" : "0");
+@@ -461,12 +776,21 @@ public class LauncherActivity extends Activity {
+         put(ini, "General", "bUseMyGamesDirectory", "1");
+         put(ini, "Controls", "bBackground Keyboard", "0");
+         put(ini, "Controls", "bBackground Mouse", "0");
++        if(sel("gameLang")>0) {
++            String lang=new String[]{"","ENGLISH","FRENCH","GERMAN","ITALIAN","SPANISH","POLISH","RUSSIAN","CZECH","JAPANESE"}[sel("gameLang")];
++            put(ini,"General","sLanguage",lang);
++        } else remove(ini,"General","sLanguage");
+         if (checks.get("skipvid").isChecked()) {
+             put(ini, "General", "sIntroSequence", "");
+             put(ini, "General", "sMainMenuMovieIntro", "");
+             put(ini, "General", "sMainMenuMovie", "");
+             if (BuildConfig.GAME_INI.equals("Oblivion.ini")) put(ini, "General", "sOblivionIntro", "");
+         }
++        else {
++            remove(ini,"General","sIntroSequence");
++            remove(ini,"General","sMainMenuMovieIntro");
++            remove(ini,"General","sMainMenuMovie");
++        }
+         try (Writer wr2 = new OutputStreamWriter(new FileOutputStream(out))) {
+             for (Map.Entry<String, LinkedHashMap<String, String>> s2 : ini.entrySet()) {
+                 wr2.write("[" + s2.getKey() + "]\r\n");
+@@ -476,6 +800,11 @@ public class LauncherActivity extends Activity {
+         }
+     }
+ 
++    private static void remove(LinkedHashMap<String, LinkedHashMap<String,String>> ini,String section,String key) {
++        for(Map.Entry<String, LinkedHashMap<String,String>> e:ini.entrySet())
++            if(e.getKey().equalsIgnoreCase(section)) e.getValue().keySet().removeIf(k->k.equalsIgnoreCase(key));
++    }
++
+     private static void put(LinkedHashMap<String, LinkedHashMap<String, String>> ini, String sec, String k, String v) {
+         String sk = sec;
+         for (String s : ini.keySet()) if (s.equalsIgnoreCase(sec)) sk = s;
+diff --git a/android/app/src/main/java/com/tj/oblivion/OblivionActivity.java b/android/app/src/main/java/com/tj/oblivion/OblivionActivity.java
+index 0d6bcc8..97fe0d4 100644
+--- a/android/app/src/main/java/com/tj/oblivion/OblivionActivity.java
++++ b/android/app/src/main/java/com/tj/oblivion/OblivionActivity.java
+@@ -35,6 +35,7 @@ public class OblivionActivity extends SDLActivity {
+ 
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
++        RuntimeOptions.apply(this);
+         saveLastExit();
+         super.onCreate(savedInstanceState);
+         if (BuildConfig.DUAL) startHudScreen();
+diff --git a/runtime/d3d9_bridge.cpp b/runtime/d3d9_bridge.cpp
+index f8e07bc..cbe3248 100644
+--- a/runtime/d3d9_bridge.cpp
++++ b/runtime/d3d9_bridge.cpp
+@@ -163,7 +163,7 @@ static void pp_from_guest(uint32_t g, D3DPRESENT_PARAMETERS *pp) {
+     // Phones always present with vsync; desktop test runs never wait for it.
+     if (touch_available())
+ #ifdef __ANDROID__
+-        pp->PresentationInterval = D3DPRESENT_INTERVAL_ONE;
++        pp->PresentationInterval = getenv("NV_NO_VSYNC") ? D3DPRESENT_INTERVAL_IMMEDIATE : D3DPRESENT_INTERVAL_ONE;
+ #else
+         pp->PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+ #endif
+diff --git a/runtime/input.c b/runtime/input.c
+index 8f2cae8..1331bd1 100644
+--- a/runtime/input.c
++++ b/runtime/input.c
+@@ -4,6 +4,7 @@
+ #include <SDL2/SDL.h>
+ #include <math.h>
+ #include <strings.h>
++#include "nv_input.h"
+ 
+ static SDL_GameController *g_pads[4];
+ static struct {
+@@ -118,6 +119,7 @@ static void fill_state(int idx, uint32_t g) {
+         rx = SDL_GameControllerGetAxis(p, SDL_CONTROLLER_AXIS_RIGHTX);
+         ry = (int16_t)~SDL_GameControllerGetAxis(p, SDL_CONTROLLER_AXIS_RIGHTY);
+     }
++    if (p) nv_pad(&b,&lt,&rt,&lx,&ly,&rx,&ry);
+     if (idx == 0) {
+         b |= g_virt.buttons | skip_tap();
+         if (g_virt.lt) lt = g_virt.lt;
+@@ -125,7 +127,14 @@ static void fill_state(int idx, uint32_t g) {
+         if (g_virt.lx || g_virt.ly) { lx = g_virt.lx; ly = g_virt.ly; }
+         if (g_virt.rx || g_virt.ry) { rx = g_virt.rx; ry = g_virt.ry; }
+     }
++    if (idx == 0) nv_motion(b,lt,&lx,&ly,&rx,&ry);
+     { /* a new packet number whenever the reported state changes */
++        static int16_t prev[4][6];
++        int16_t state[6]={lx,ly,rx,ry,lt,rt};
++        if (memcmp(prev[idx & 3], state, sizeof state)) {
++            memcpy(prev[idx & 3],state,sizeof state);
++            ++g_packet;
++        }
+         static uint16_t last_b[4];
+         if (b != last_b[idx & 3]) { last_b[idx & 3] = b; g_packet++; }
+     }
+@@ -304,3 +313,5 @@ void input_kbm_poll(uint8_t keys[256], int *mdx, int *mdy, int *wheel, uint8_t m
+     *wheel = g_wheel; g_wheel = 0;
+ }
+ #endif
++
++int nv_has_pad(void) { return g_pads[0]!=NULL; }
+diff --git a/runtime/kernel32.c b/runtime/kernel32.c
+index 904d96f..be681b6 100644
+--- a/runtime/kernel32.c
++++ b/runtime/kernel32.c
+@@ -766,7 +766,12 @@ static int resolve_ci(char *path) {
+     return found;
+ }
+ 
++#include "nv_plugins.h"
+ int rt_host_path(const char *win, char *out, size_t outsz) {
++    if (!strcasecmp(win,"plugins.txt") || !strcasecmp(win,".\\plugins.txt")) {
++        pthread_once(&nv_once,nv_load_list);
++        if (nv_count) { snprintf(out,outsz,"%s",nv_list); return 1; }
++    }
+     char tmp[1024];
+     size_t n = 0;
+     const char *p = win;
+@@ -1034,7 +1039,7 @@ SHIM(GetFileAttributesExA) {
+     M32(out) = attrs_of(&st);
+     unix_to_filetime(st.st_mtime, out + 4);
+     unix_to_filetime(st.st_mtime, out + 12);
+-    unix_to_filetime(st.st_mtime, out + 20);
++    unix_to_filetime(nv_filetime(host,st.st_mtime), out + 20);
+     M32(out + 28) = (uint32_t)((uint64_t)st.st_size >> 32);
+     M32(out + 32) = (uint32_t)st.st_size;
+     RET(1, 3);
+@@ -1074,7 +1079,7 @@ static int find_next(GFind *g, uint32_t out) {
+         M32(out) = attrs_of(&st);
+         unix_to_filetime(st.st_mtime, out + 4);
+         unix_to_filetime(st.st_mtime, out + 12);
+-        unix_to_filetime(st.st_mtime, out + 20);
++        unix_to_filetime(nv_filetime(full,st.st_mtime), out + 20);
+         M32(out + 28) = (uint32_t)((uint64_t)st.st_size >> 32);
+         M32(out + 32) = (uint32_t)st.st_size;
+         snprintf((char *)MEM + out + 44, 260, "%s", de->d_name);
+@@ -1981,7 +1986,7 @@ SHIM(GetFileInformationByHandle) {
+     uint32_t o = ARG(1);
+     memset(MEM + o, 0, 52);
+     M32(o) = attrs_of(&st);
+-    uint64_t ft = ((uint64_t)st.st_mtime + 11644473600ull) * 10000000ull;
++    uint64_t ft = ((uint64_t)nv_filetime(f->path,st.st_mtime) + 11644473600ull) * 10000000ull;
+     for (int k = 0; k < 3; k++) { M32(o + 4 + 8 * k) = (uint32_t)ft; M32(o + 8 + 8 * k) = (uint32_t)(ft >> 32); }
+     M32(o + 28) = 0x4C454731u;  /* volume serial */
+     M32(o + 32) = (uint32_t)((uint64_t)st.st_size >> 32);
+diff --git a/runtime/platform_sdl.c b/runtime/platform_sdl.c
+index 01fe8b9..fc2b7ae 100644
+--- a/runtime/platform_sdl.c
++++ b/runtime/platform_sdl.c
+@@ -15,6 +15,8 @@ void platform_init(void) {
+     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0)
+         rt_fatal("SDL_Init: %s", SDL_GetError());
++    extern void nv_input_start(void);
++    nv_input_start();
+     int w = 1280, h = 720;
+     Uint32 flags = SDL_WINDOW_VULKAN | SDL_WINDOW_SHOWN;
+     if (getenv("LB_WINDOW")) sscanf(getenv("LB_WINDOW"), "%dx%d", &w, &h);  /* desktop testing */
+diff --git a/runtime/skyrim_shims.c b/runtime/skyrim_shims.c
+index 37137dc..77a86df 100644
+--- a/runtime/skyrim_shims.c
++++ b/runtime/skyrim_shims.c
+@@ -159,6 +159,11 @@ SHIM(GetPrivateProfileStringA) {
+         free(tmp);
+     } else {
+         const char *v = f ? ini_find(f, app, key) : NULL;
++        if (!strcasecmp(app,"General")) {
++            if (!strcasecmp(key,"sLanguage") && getenv("NV_LANG")) v=getenv("NV_LANG");
++            if (getenv("NV_SKIP") && (!strcasecmp(key,"sIntroSequence") ||
++                !strcasecmp(key,"sMainMenuMovieIntro") || !strcasecmp(key,"sMainMenuMovie"))) v="";
++        }
+         if (!v) v = def ? def : "";
+         r = put_str(buf, size, v, strlen(v), 0);
+     }
+diff --git a/runtime/touch.cpp b/runtime/touch.cpp
+index 9b362ad..c960ea9 100644
+--- a/runtime/touch.cpp
++++ b/runtime/touch.cpp
+@@ -13,11 +13,13 @@
+ #include <errno.h>
+ #include <strings.h>
+ #include <cmath>
++#include <algorithm>
+ #include <string>
+ 
+ extern "C" void input_set_virtual(uint16_t buttons, int16_t lx, int16_t ly, int16_t rx, int16_t ry,
+                                   uint8_t lt, uint8_t rt);
+ 
++extern "C" int nv_has_pad(void);
+ namespace {
+ // Layout in units of screen height, anchored to a corner (ax, ay in {0,1}).
+ struct Button { const char *name; uint16_t bit; float ax, ay, dx, dy, r; uint32_t color; };
+@@ -84,7 +86,8 @@ bool enabled() {
+     M8(G_VSYNC_OPTION) = g_touch_on;
+     M32(G_ASPECT_MENU) = ASPECT_FROM_RES;
+ #endif
+-    bool on = g_touch_on;
++    static const bool hide_on_pad = getenv("NV_HIDE") != nullptr;
++    bool on = g_touch_on && !(hide_on_pad && nv_has_pad());
+     if (g_was_on && !on) {
+         // Switched off in the menu: release everything the overlay was holding.
+         for (auto &g : g_fingers) g.used = false;
+@@ -124,7 +127,7 @@ void update() {
+         if (!f.used) continue;
+ #ifdef GAME_FALLOUT3
+         if (f.look) {  // right half drag: right stick, relative to where the finger went down
+-            const float LOOK_R = 0.12f;
++            static const float LOOK_R = getenv("NV_LOOK") ? 12.f / std::max(1,atoi(getenv("NV_LOOK"))) : 0.12f;
+             rx = (f.x - f.sx) * g_aspect / LOOK_R;
+             ry = (f.y - f.sy) / LOOK_R;
+             float l = std::sqrt(rx * rx + ry * ry);

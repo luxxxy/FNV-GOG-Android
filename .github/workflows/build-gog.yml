@@ -57,6 +57,17 @@ jobs:
           rm port/runtime/nv_music.h port/runtime/dr_mp3.h
           git -C port diff --exit-code
 
+      - name: Test New Vegas plugin order, translations and controller mapping
+        run: |
+          set -eu
+          python tools/launcher/stage.py
+          javac -encoding UTF-8 -d "$RUNNER_TEMP" tools/launcher/{TestOrder,PluginOrder,Labels}.java
+          java -ea -cp "$RUNNER_TEMP" com.tj.oblivion.TestOrder
+          gcc -DGAME_FALLOUT3 -DGAME_FALLOUTNV -Iport/runtime -Iport/android/app/jni/sdlinc -std=gnu11 -fsyntax-only port/runtime/{input,platform_sdl,kernel32,skyrim_shims}.c
+          gcc -Iport/runtime -Iport/android/app/jni/sdlinc tools/launcher/TestControls.c -lm -l:libSDL2-2.0.so.0 -o "$RUNNER_TEMP/controller"
+          "$RUNNER_TEMP/controller"
+          python tools/launcher/stage.py restore
+
       - name: Ensure no legacy GOG implementation is tracked
         run: |
           test ! -e tools/prepare_gog_shims.py
@@ -200,7 +211,7 @@ jobs:
           }
           Write-Host "Downloaded all four original GOG PE files."
 
-      - name: Obtain the 32-bit DirectX dependency required by the unchanged launcher
+      - name: Obtain the 32-bit DirectX dependency required by New Vegas
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -359,6 +370,18 @@ jobs:
           python tools/audio/stage_audio.py
           if ($LASTEXITCODE -ne 0) { throw 'Audio integration failed.' }
 
+      - name: Check out pinned Android GPU driver support
+        uses: actions/checkout@v4
+        with:
+          repository: bylaws/libadrenotools
+          ref: 8fae8ce254dfc1344527e05301e43f37dea2df80
+          path: gpu-driver-src
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Stage New Vegas launcher options
+        run: python tools/launcher/stage.py
+
       - name: Build with the original 0.10.4 Windows build script
         timeout-minutes: 45
         shell: pwsh
@@ -367,6 +390,14 @@ jobs:
           $env:FNV_KEYSTORE_PASSWORD = [IO.File]::ReadAllText($env:FNV_KEYSTORE_PASSWORD_FILE).Trim()
           & "$env:GITHUB_WORKSPACE\build_gog_windows.bat" "$env:GITHUB_WORKSPACE\game"
           if ($LASTEXITCODE -ne 0) { throw "Official 0.10.4 APK build failed with exit code $LASTEXITCODE." }
+
+      - name: Check packaged launcher controls and restore launcher sources
+        shell: pwsh
+        run: |
+          python tools/launcher/stage.py verify
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher APK verification failed.' }
+          python tools/launcher/stage.py restore
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher source restoration failed.' }
 
       - name: Restore pristine 0.10.4 runtime sources and verify the build boundary
         shell: pwsh
@@ -416,7 +447,7 @@ jobs:
           if (-not (Select-String -Path $manifest -SimpleMatch "application-label:'Fallout'" -Quiet)) { throw 'APK app label differs from upstream.' }
           if ((Get-Item $apk).Length -lt 1000000) { throw 'APK is unexpectedly small.' }
           Write-Host $signature
-          Write-Host "Verified package identity, unchanged launcher and restored runtime files."
+          Write-Host "Verified package identity, restored launcher and runtime files."
           Get-FileHash $apk -Algorithm SHA256
 
       - name: Publish APK and PE audit report
