@@ -168,9 +168,11 @@ def main() -> int:
     order = [filename.lower() for filename, _, _ in MODULES[1:]]
     positions = {name: index for index, name in enumerate(order)}
     for consumer, module in loaded.items():
-        for item in modules[next(
-            filename for filename, _, _ in MODULES if filename.lower() == consumer
-        )]["imports"]:
+        if consumer not in positions:
+            continue  # FalloutNV.exe is loaded after every DLL.
+        display = next(filename for filename, _, _ in MODULES
+                       if filename.lower() == consumer)
+        for item in modules[display]["imports"]:
             provider = item["dll"]
             if provider in positions and positions[provider] >= positions[consumer]:
                 errors.append(
