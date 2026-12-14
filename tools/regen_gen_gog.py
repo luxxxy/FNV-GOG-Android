@@ -24,6 +24,7 @@ MODULES = (
     ("binkw32.dll", "bink", "0A000000", "functions_bink.json"),
     ("libvorbis.dll", "vorbis", "0B000000", "functions_vorbis.json"),
     ("libvorbisfile.dll", "vorbisf", "0C000000", "functions_vorbisf.json"),
+    ("GalaxyWrp.dll", "galaxywrp", "0D000000", "functions_galaxywrp.json"),
 )
 EXE_ROOT = 0x00FDE590
 D3DX_ROOT = 0x08367641
@@ -124,7 +125,7 @@ def run(command, cwd: Path, env: dict[str, str]) -> None:
 def validate() -> None:
     required = (
         "GAME", "exe_table.c", "d3dx9_table.c", "bink_table.c",
-        "vorbis_table.c", "vorbisf_table.c",
+        "vorbis_table.c", "vorbisf_table.c", "galaxywrp_table.c",
     )
     missing = [name for name in required if not (PORT / "gen" / name).is_file()]
     if missing:
@@ -137,12 +138,13 @@ def validate() -> None:
         if hex(root) not in data.get("functions", {}):
             raise SystemExit(f"Required GOG entry point {root:#010x} is absent from {filename}.")
     for name in ("functions.json", "functions_d3dx.json", "functions_bink.json",
-                 "functions_vorbis.json", "functions_vorbisf.json"):
+                 "functions_vorbis.json", "functions_vorbisf.json",
+                 "functions_galaxywrp.json"):
         data = json.loads((PORT / "analysis" / name).read_text(encoding="utf-8"))
         if not data.get("functions"):
             raise SystemExit(f"Native discovery produced zero functions in {name}.")
     for table in ("exe_table.c", "d3dx9_table.c", "bink_table.c",
-                  "vorbis_table.c", "vorbisf_table.c"):
+                  "vorbis_table.c", "vorbisf_table.c", "galaxywrp_table.c"):
         if (PORT / "gen" / table).stat().st_size < 100:
             raise SystemExit(f"Generated module table is unexpectedly small: {table}")
     print("Validated non-empty GOG native modules and both known GOG entry points.")
