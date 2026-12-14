@@ -339,8 +339,9 @@ static void gog_utils_call_completed(CPU *c) {
 }
 static void gog_utils_call_failure(CPU *c) { RET(0, 2); }
 static void gog_utils_call_result(CPU *c) {
-    if (ARG(5)) M8(ARG(5)) = 0;
-    RET(0, 6);
+    /* hCall (64-bit), callback pointer, callback size, callback ID, failure flag. */
+    if (ARG(4)) M8(ARG(4)) = 0;
+    RET(0, 5);
 }
 static void gog_utils_warning_hook(CPU *c) { RET(0, 1); }
 static void gog_utils_overlay_enabled(CPU *c) { RETC(0); }
