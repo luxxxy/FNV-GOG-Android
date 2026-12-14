@@ -109,6 +109,12 @@ def check_pe(path: Path) -> None:
     sections = {s.Name.rstrip(b"\0").decode("ascii", "replace") for s in pe.sections}
     if path.name.lower() == "falloutnv.exe" and ".bind" in sections:
         raise SystemExit("FalloutNV.exe still has a SteamStub .bind section; expected the DRM-free GOG executable.")
+    if path.name.lower() == "galaxywrp.dll":
+        if int(pe.OPTIONAL_HEADER.SizeOfImage) > 0x01000000:
+            raise SystemExit("GalaxyWrp.dll exceeds the reserved 16 MiB guest range at 0x0D000000.")
+        reloc = pe.OPTIONAL_HEADER.DATA_DIRECTORY[5]
+        if int(pe.OPTIONAL_HEADER.ImageBase) != 0x0D000000 and not int(reloc.VirtualAddress):
+            raise SystemExit("GalaxyWrp.dll has no relocation table for loading at guest base 0x0D000000.")
     text = next((s.get_data() for s in pe.sections if s.Name.startswith(b".text")), b"")
     if text:
         counts = [0] * 256
