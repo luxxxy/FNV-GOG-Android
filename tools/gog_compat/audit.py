@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PORT = ROOT / "port"
 GOG_SOURCE = ROOT / "tools/gog_compat/runtime/gog_compat.c"
 INPUTS = ("FalloutNV.exe", "d3dx9_38.dll", "binkw32.dll",
-          "libvorbis.dll", "libvorbisfile.dll", "GalaxyWrp.dll")
+          "libvorbis.dll", "libvorbisfile.dll", "Galaxy.dll", "GalaxyWrp.dll")
 
 def symbol_name(item) -> str:
     return f"#{int(item.ordinal)}" if item.name is None else item.name.decode("ascii", "strict")
@@ -100,7 +100,7 @@ def main() -> int:
         }
 
     providers = {name.lower(): name.lower() for name in
-                 ("d3dx9_38.dll", "binkw32.dll", "libvorbis.dll", "libvorbisfile.dll")}
+                 ("d3dx9_38.dll", "binkw32.dll", "libvorbis.dll", "libvorbisfile.dll", "Galaxy.dll")}
     galaxy_imports, registry_imports, internal_edges, external = [], [], [], []
     errors = []
     for name, expected_count in expected_method_tables.items():
@@ -124,8 +124,24 @@ def main() -> int:
     wrapper_exports, _ = exports_of(module_pes["galaxywrp.dll"])
     if not wrapper_exports:
         errors.append("GalaxyWrp.dll has no named exports to translate")
+    if int(module_pes["galaxy.dll"].OPTIONAL_HEADER.SizeOfImage) > 0x01000000:
+        errors.append("Galaxy.dll exceeds the reserved 16 MiB guest range at 0x0D000000")
     if int(module_pes["galaxywrp.dll"].OPTIONAL_HEADER.SizeOfImage) > 0x01000000:
-        errors.append("GalaxyWrp.dll exceeds the reserved 16 MiB guest range at 0x0D000000")
+        errors.append("GalaxyWrp.dll exceeds the reserved 16 MiB guest range at 0x0E000000")
+    galaxy_exports, _ = exports_of(module_pes["galaxy.dll"])
+    if not galaxy_exports:
+        errors.append("Galaxy.dll has no named exports to translate")
+    forwarded = []
+    for module_name in ("galaxy.dll", "galaxywrp.dll"):
+        pe = module_pes[module_name]
+        for symbol in getattr(getattr(pe, "DIRECTORY_ENTRY_EXPORT", None), "symbols", []) or []:
+            if getattr(symbol, "forwarder", None):
+                name = (symbol.name.decode("ascii", "replace")
+                        if symbol.name else f"#{int(symbol.ordinal)}")
+                forwarded.append(f"{module_name}!{name}")
+    if forwarded:
+        errors.append("Forwarded Galaxy exports are not yet resolvable by the runtime loader: " +
+                      ", ".join(sorted(forwarded)))
     shim_source = PORT / "runtime/shims.c"
     if not source_has(shim_source, r"gog_compat_init\(\);\s*#endif\s*misc_init\(\);"):
         errors.append("GOG ANSI registry overrides are not registered before generic misc shims")
