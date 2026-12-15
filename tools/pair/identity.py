@@ -7,5 +7,5 @@ for path in [p/'runtime/game.h',p/'android/app/build.gradle']:
     if path.name=='build.gradle':
         key="pkg: 'com.tj.fallout.gog', app: 'Fallout',"
         if key not in s: raise ValueError('Unexpected label')
-        s=s.replace(key,key.replace("'Fallout'","'Fallout NVSE Extended'"))
-    path.write_text(s.replace('com.tj.fallout.gog','com.tj.fallout.gog.extendedtest'),encoding='utf-8')
+        s=s.replace(key,key.replace("'Fallout'","'Fallout NVSE Extended Fix'"))
+    path.write_text(s.replace('com.tj.fallout.gog','com.tj.fallout.gog.extendedfix'),encoding='utf-8')
