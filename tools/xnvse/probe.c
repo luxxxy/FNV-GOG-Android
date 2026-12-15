@@ -16,8 +16,8 @@ extern void k32_init(void),msvcrt_init(void),oblivion_shims_init(void);
 #include <signal.h>
 static void crash(int n){void *frames[20];backtrace_symbols_fd(frames,backtrace(frames,20),2);_Exit(128+n);}
 static int jip_probe(CPU *c) {
-    uint32_t mem=gmalloc(0x2000);
-    memset(MEM+mem,0,0x2000);
+    uint32_t mem=gmalloc(0x4000);
+    memset(MEM+mem,0,0x4000);
     uint32_t ref=mem, base=mem+0x1000, list=mem+0x1200, faction=mem+0x1300;
     uint32_t gear=mem+0x1400, item=mem+0x1600, value=mem+0x1700;
     uint32_t token=mem+0x1800, record=mem+0x1C00, extra=mem+0x1D00;
@@ -31,17 +31,34 @@ static int jip_probe(CPU *c) {
     M8(item+4)=0x18; M32(item+0x74)=4; M32(item+0x78)=128;
     M8(ref+0x14C)=1; M32(ref+0x7B8)=4; M8(ref+0xDF0)=1;
     M8(ref+0x651)=1; M8(ref+0x652)=1;
+    uint32_t proc=mem+0x2000, effects=mem+0x2600, spell=mem+0x2700;
+    uint32_t quest=mem+0x2800,ui=mem+0x2900, old_ui=M32(0x11D8A80);
+    M32(0x11D8A80)=ui; M32(ui+0x4BC)=2;
+    M32(ref+0x68)=proc; MF32(proc+0x234)=3; MF32(proc+0x440)=2;
+    MF32(proc+0x238)=1; MF32(proc+0x23C)=0.5;
+    M32(ref+0x210)=effects; M32(effects)=effects+0x20;
+    M32(effects+0x28)=spell+0x18; M8(effects+0x30)=1;
+    M8(spell+4)=0x14; M32(list+0x1C)=list+0x30; M32(list+0x30)=spell;
+    M8(quest+4)=0x47; M8(quest+0x3C)=0x40;
+    M8(ref+0xE08)=1; M8(ref+0x79A)=1; M8(ref+0xF)=255; M32(ref+0x108)=2;
     for(unsigned i=0;i<JIP_COUNT;i++) {
         JipCommand *cmd=jip_commands+i;
         uint32_t entry=rt_invoke(c,0x5B1120,1,&cmd->op);
+        if(!cmd->entry) {
+            if(entry || nv_condition_entry((cmd->op-0x1000)*40)!=nv_missing_condition) return 43;
+            continue;
+        }
         if(!entry || entry!=cmd->entry) return 31;
         strcpy(GSTR(token),cmd->name);
         if(!(rt_invoke(c,0x5B1910,1,&token)&255) || M32(token+0x208)!=cmd->op) return 32;
         M16(record)=cmd->op-0x1000;
         if(rt_invoke(c,0x682270,1,&record)!=(cmd->param!=0)) return 33;
         if(cmd->param && !(rt_invoke(c,0x6822A0,2,(uint32_t[]){record,0})&255)) return 34;
-        uint32_t a[]={ref,list,0,value};
+        uint32_t param=cmd->param==11?spell+0x18:cmd->param==14?quest:cmd->param==0x25?list:0;
+        uint32_t a[]={ref,param,0,value};
         double expected=cmd->op==0x2264?3:cmd->op==0x273F?4:1;
+        if(cmd->op==0x277C) expected=4.5;
+        if(cmd->op==0x3147 || cmd->op==0x3168) expected=2;
         MF64(value)=-1;
         if(!rt_invoke(c,M32(entry+32),4,a) || MF64(value)!=expected) return 35;
         if(!cmd->param) {
@@ -64,6 +81,25 @@ static int jip_probe(CPU *c) {
     if(jip_equipped(ref)!=0) return 41;
     M8(ref+0xDF1)=1;
     if(jip_value(0x26FC,0,0,0)) return 42;
+    M8(effects+0x33)=1;
+    if(nv_spell_target(ref,spell+0x18,0) || nv_spell_target(ref,list,1)) return 44;
+    M8(effects+0x33)=0; M8(effects+0x30)=0;
+    if(nv_spell_target(ref,spell+0x18,0)) return 45;
+    M32(proc+0x28)=1;
+    if(nv_radiation(c,ref)!=0) return 46;
+    M32(proc+0x28)=0; MF32(proc+0x440)=6;
+    if(nv_radiation(c,ref)!=7.5) return 47;
+    M32(0x11DEA3C)=0;
+    M32(proc+0x1B8)=effects; M8(effects+0x30)=1;
+    if(!nv_spell_target(ref,spell+0x18,0) || !nv_spell_target(ref,list,1)) return 48;
+    uint32_t loaded=mem+0x3000, old_loaded=M32(0x11C95C8);
+    M32(0x11C95C8)=loaded; M32(loaded+0x94)=1; M32(loaded+0x98)=loaded+0x100;
+    M32(loaded+0x9C)=1; M32(loaded+0x100)=loaded+0x120; M32(loaded+0x128)=loaded+0x140;
+    M32(loaded+0x188)=loaded+0x200; M8(loaded+0x204)=0x5C; M32(loaded+0x208)=loaded+0x220;
+    M8(loaded+0x224)=0x5D; MF32(loaded+0x20C)=10; MF32(loaded+0x22C)=6;
+    MF32(loaded+0x170)=5;
+    if(nv_radiation(c,ref)!=3) return 49;
+    M32(0x11C95C8)=old_loaded; M32(0x11D8A80)=old_ui;
     M32(0x11DEA3C)=old_player;
     gfree(mem);
     return 0;
@@ -99,7 +135,7 @@ int main(int argc, char **argv) {
     gfree(fmt);
     gfree(out);
     fprintf(stderr,"xNVSE configuration scanner passed\n");
-    if(jip_commands[0].entry) {
+    {
         int failure=jip_probe(c);
         if(failure) return failure;
     }

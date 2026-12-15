@@ -16,6 +16,6 @@ static void nv_start(CPU *c,const char *path) {
     nv_starting=0;
     int error=test_commands(c);
     if(error) rt_fatal("xNVSE command check failed (%d). Disable xNVSE under Mods.",error);
-    if(getenv("NV_JIP") && !strcmp(getenv("NV_JIP"),"1")) jip_init();
+    jip_init();
     LOG("xNVSE 6.4.9 core: GOG command lookup and version checks passed");
 }

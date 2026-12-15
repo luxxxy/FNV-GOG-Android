@@ -84,21 +84,33 @@ def stage(binary):
         nv.setText("xNVSE 6.4.9 (experimental core)");
         nv.setChecked(prefs.getBoolean("xnvse649",false));
         mods.addView(nv);
-        CheckBox jip=new CheckBox(this);
-        jip.setText("JIP LN compatibility (8 native commands)");
-        jip.setChecked(prefs.getBoolean("jipSubset",false));
-        jip.setEnabled(nv.isChecked());
+        String[] keys={"jipSubset","jgSubset","soSubset"};
+        String[] groups={"JIP LN compatibility (11 commands)","JohnnyGuitar compatibility (3 commands)","ShowOff compatibility (3 commands)"};
+        String[] details={"Armor, faction and race lists, water, difficulty, combat, movement, spell targets and radiation.",
+            "Life state, quest failure and Pip-Boy mode.",
+            "Night vision, drinking placed water and cloned references."};
+        CheckBox[] subsets=new CheckBox[keys.length];
+        for(int i=0;i<keys.length;i++){
+            String key=keys[i];
+            CheckBox option=new CheckBox(this);
+            subsets[i]=option;
+            option.setText(groups[i]);
+            option.setChecked(prefs.getBoolean(key,false));
+            option.setEnabled(nv.isChecked());
+            option.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean(key,on).apply());
+            mods.addView(option);
+            text(mods,details[i],14,false);
+        }
         nv.setOnCheckedChangeListener((v,on)->{
             prefs.edit().putBoolean("xnvse649",on).apply();
-            jip.setEnabled(on);
+            for(CheckBox option:subsets) option.setEnabled(on);
         });
-        jip.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("jipSubset",on).apply());
-        mods.addView(jip);
-        text(mods,"Supports armor class, faction and race lists, water, difficulty, combat, always run and auto move.",14,false);
         text(mods,"Use a separate test save. Advanced hooks and DLL plugins are unsupported.",14,false);
 '''),('https://nvse.silverlock.org/','https://github.com/xNVSE/NVSE/releases/tag/6.4.9'))
     edit(java/'RuntimeOptions.java',('            set("DXVK_HUD",','''            set("NV_XNVSE",null);
             set("NV_JIP",null);
+            set("NV_JG",null);
+            set("NV_SO",null);
             if(p.getBoolean("xnvse649",false)) {
                 java.io.File core=new java.io.File(context.getFilesDir(),"nvse_1_4.dll");
                 try(java.io.InputStream in=context.getAssets().open("nvse_1_4.dll");
@@ -108,6 +120,8 @@ def stage(binary):
                     while((n=in.read(buf))!=-1) out.write(buf,0,n);
                 }
                 if(p.getBoolean("jipSubset",false)) set("NV_JIP","1");
+                if(p.getBoolean("jgSubset",false)) set("NV_JG","1");
+                if(p.getBoolean("soSubset",false)) set("NV_SO","1");
                 set("NV_XNVSE",core.getAbsolutePath());
             }
             set("DXVK_HUD",'''))
@@ -131,9 +145,9 @@ if __name__=='__main__':
                 raise ValueError('xNVSE asset mismatch')
             native=apk.read('lib/arm64-v8a/libmain.so')
             dex=b''.join(apk.read(n) for n in apk.namelist() if n.endswith('.dex'))
-            if b'JIP LN compatibility' not in dex or b'NV_JIP' not in dex:
+            if not all(label in dex for label in (b'JIP LN compatibility',b'NV_JIP',b'NV_JG',b'NV_SO',b'JohnnyGuitar compatibility',b'ShowOff compatibility')):
                 raise ValueError('Missing JIP controls')
-            if not all(label in native for label in (b'GetArmorClass',b'GetInFactionList',b'NV_JIP')):
+            if not all(label in native for label in (b'GetArmorClass',b'GetInFactionList',b'IsSpellTargetAlt',b'GetRadiationLevelAlt',b'GetLifeState',b'IsReferenceCloned',b'NV_JIP',b'NV_JG',b'NV_SO')):
                 raise ValueError('Missing native JIP commands')
             if b'xNVSE 6.4.9 core' not in native:
                 raise ValueError('Missing xNVSE integration')
