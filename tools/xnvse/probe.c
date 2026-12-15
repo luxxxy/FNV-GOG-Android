@@ -5,11 +5,11 @@
 #include "rt_table.h"
 extern const FnEntry g_fn_table_nvse[];
 extern const unsigned g_fn_count_nvse;
-extern void f_5B1120(CPU *);
-static const FnEntry game[]={{0x5B1120,f_5B1120}};
-const FnModule g_modules[]={{GAME_EXE,game,0},{"nvse_1_4.dll",g_fn_table_nvse,0}};
+extern const FnEntry g_fn_table_exe[];
+extern const unsigned g_fn_count_exe;
+const FnModule g_modules[]={{GAME_EXE,g_fn_table_exe,0},{"nvse_1_4.dll",g_fn_table_nvse,0}};
 const unsigned g_nmodules=2;
-unsigned rt_module_count(unsigned i){return i?g_fn_count_nvse:1;}
+unsigned rt_module_count(unsigned i){return i?g_fn_count_nvse:g_fn_count_exe;}
 extern void k32_init(void),msvcrt_init(void),oblivion_shims_init(void);
 #define NV_BASE 0x0D000000u
 #include <execinfo.h>
