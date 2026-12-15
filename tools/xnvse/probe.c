@@ -45,6 +45,33 @@ int main(int argc, char **argv) {
     gfree(fmt);
     gfree(out);
     fprintf(stderr,"xNVSE configuration scanner passed\n");
+    /* Exercise the GOG condition readers from the phone's loading crash. */
+    uint32_t form=gmalloc(32);
+    memset(MEM+form,0,32);
+    for(unsigned i=0;i<65536;i++) {
+        M16(form)=i;
+        uint32_t entry=nv_condition_entry(i*40);
+        unsigned valid=i<nv_limit-0x1000;
+        if(entry!=(valid?nv_commands+i*40:nv_missing_condition)) return 16;
+        unsigned count=rt_invoke(c,0x682270,1,&form);
+        if(count!=(valid?M16(entry+18):0)) return 17;
+        if(!valid) {
+            uint32_t query[]={form,0};
+            if((rt_invoke(c,0x6822A0,2,query)&255) ||
+               (rt_invoke(c,0x682320,2,query)&255) ||
+               (rt_invoke(c,0x682380,2,query)&255)) return 18;
+        }
+    }
+    /* Also reject a missing parameter list within the registered range. */
+    M16(form)=1;
+    uint32_t cmd=nv_commands+40, params=M32(cmd+20);
+    if(!params || !M16(cmd+18)) return 19;
+    M32(cmd+20)=0;
+    if(rt_invoke(c,0x682270,1,&form) ||
+       (rt_invoke(c,0x6822A0,2,(uint32_t[]){form,0})&255)) return 20;
+    M32(cmd+20)=params;
+    gfree(form);
+    fprintf(stderr,"GOG condition checks passed for all 65536 indices\n");
     return nv_limit!=0x168E;
 }
 int platform_shift_down(void) {return 0;}

@@ -1,5 +1,25 @@
 /* NVSE SDK CommandTable.cpp and CommandTable.h, runtime 1.4.0.525. */
 unsigned nv_commands=0x1190910u, nv_limit=0x1280u, nv_end_opcode=0x1196D18u;
+/* Condition records carry a 16-bit index relative to opcode 0x1000.
+ * A mod may refer to a command supplied by an absent DLL. The game's
+ * readers index the table directly, without going through GetByOpcode.
+ * Give them a named record with no parameters and no evaluator so they
+ * take the game's normal unsupported-condition path. */
+static uint32_t nv_missing_condition;
+unsigned nv_condition_entry(unsigned offset) {
+    if(!nv_missing_condition) return nv_commands+offset;
+    if(offset < (nv_limit-0x1000u)*40u && offset%40u==0) {
+        uint32_t entry=nv_commands+offset;
+        if(M32(entry+8)==0x1000u+offset/40u &&
+           (!M16(entry+18) || M32(entry+20))) return entry;
+    }
+    static unsigned reports;
+    if(__atomic_load_n(&reports,__ATOMIC_RELAXED)<12 &&
+       __atomic_fetch_add(&reports,1,__ATOMIC_RELAXED)<12)
+        LOG("xNVSE: unsupported condition index 0x%X (opcode 0x%X)",offset/40u,0x1000u+offset/40u);
+    return nv_missing_condition;
+}
+
 static int test_commands(CPU *c) {
     uint32_t table=M32(0x005B1172);
     if(table<GUEST_HEAP_BASE || table>=GUEST_HEAP_END-0x20000) return 5;
@@ -14,6 +34,9 @@ static int test_commands(CPU *c) {
         if(!M32(p)) return 12;
         if(!M32(p+4)) M32(p+4)=M32(p);
     }
+    nv_missing_condition=gmalloc(40);
+    memset(MEM+nv_missing_condition,0,40);
+    M32(nv_missing_condition)=M32(nv_missing_condition+4)=gstrdup("UnsupportedCondition");
     const char *names[]={"GetNVSEVersion","GetNVSERevision","GetNVSEBeta"};
     int expected[]={6,4,9};
     uint32_t output=gmalloc(8);
