@@ -15,6 +15,60 @@ extern void k32_init(void),msvcrt_init(void),oblivion_shims_init(void);
 #include <execinfo.h>
 #include <signal.h>
 static void crash(int n){void *frames[20];backtrace_symbols_fd(frames,backtrace(frames,20),2);_Exit(128+n);}
+static int jip_probe(CPU *c) {
+    uint32_t mem=gmalloc(0x2000);
+    memset(MEM+mem,0,0x2000);
+    uint32_t ref=mem, base=mem+0x1000, list=mem+0x1200, faction=mem+0x1300;
+    uint32_t gear=mem+0x1400, item=mem+0x1600, value=mem+0x1700;
+    uint32_t token=mem+0x1800, record=mem+0x1C00, extra=mem+0x1D00;
+    uint32_t old_player=M32(0x11DEA3C);
+    M32(0x11DEA3C)=ref;
+    M8(ref+4)=0x3B; M32(ref+0x20)=base; M8(base+4)=0x2A;
+    M8(list+4)=0x55; M32(list+0x18)=faction;
+    M32(base+0x5C)=base+0x180; M32(base+0x180)=faction;
+    M32(base+0x110)=faction;
+    M32(ref+0x1B4)=gear; M32(gear+0x2C+32)=item;
+    M8(item+4)=0x18; M32(item+0x74)=4; M32(item+0x78)=128;
+    M8(ref+0x14C)=1; M32(ref+0x7B8)=4; M8(ref+0xDF0)=1;
+    M8(ref+0x651)=1; M8(ref+0x652)=1;
+    for(unsigned i=0;i<JIP_COUNT;i++) {
+        JipCommand *cmd=jip_commands+i;
+        uint32_t entry=rt_invoke(c,0x5B1120,1,&cmd->op);
+        if(!entry || entry!=cmd->entry) return 31;
+        strcpy(GSTR(token),cmd->name);
+        if(!(rt_invoke(c,0x5B1910,1,&token)&255) || M32(token+0x208)!=cmd->op) return 32;
+        M16(record)=cmd->op-0x1000;
+        if(rt_invoke(c,0x682270,1,&record)!=(cmd->param!=0)) return 33;
+        if(cmd->param && !(rt_invoke(c,0x6822A0,2,(uint32_t[]){record,0})&255)) return 34;
+        uint32_t a[]={ref,list,0,value};
+        double expected=cmd->op==0x2264?3:cmd->op==0x273F?4:1;
+        MF64(value)=-1;
+        if(!rt_invoke(c,M32(entry+32),4,a) || MF64(value)!=expected) return 35;
+        if(!cmd->param) {
+            uint32_t script[]={0,0,ref,0,0,0,value,0};
+            MF64(value)=-1;
+            if(!rt_invoke(c,M32(entry+24),8,script) || MF64(value)!=expected) return 36;
+        }
+        fprintf(stderr,"%s: %g passed\n",cmd->name,expected);
+    }
+    M32(ref+0x48)=extra; M8(extra+4)=0x5E; M32(extra+12)=extra+16;
+    M32(extra+16)=extra+32; M32(extra+32)=faction; M8(extra+36)=255;
+    if(jip_factions(ref,list)) return 37;
+    M32(base+0x5C)=0; M8(extra+36)=0;
+    if(!jip_factions(ref,list) || jip_factions(ref,0)) return 38;
+    M32(item+0x78)=8;
+    if(jip_equipped(ref)!=2) return 39;
+    M32(item+0x78)=0;
+    if(jip_equipped(ref)!=1) return 40;
+    M32(item+0x74)=0;
+    if(jip_equipped(ref)!=0) return 41;
+    M8(ref+0xDF1)=1;
+    if(jip_value(0x26FC,0,0,0)) return 42;
+    M32(0x11DEA3C)=old_player;
+    gfree(mem);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     MEM=mmap(NULL,1ull<<32,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0);
     if(MEM==MAP_FAILED || mprotect(MEM,65536,PROT_NONE)) return 1;
@@ -45,14 +99,21 @@ int main(int argc, char **argv) {
     gfree(fmt);
     gfree(out);
     fprintf(stderr,"xNVSE configuration scanner passed\n");
+    if(jip_commands[0].entry) {
+        int failure=jip_probe(c);
+        if(failure) return failure;
+    }
     /* Exercise the GOG condition readers from the phone's loading crash. */
     uint32_t form=gmalloc(32);
     memset(MEM+form,0,32);
+    g_log_level=0;
     for(unsigned i=0;i<65536;i++) {
         M16(form)=i;
         uint32_t entry=nv_condition_entry(i*40);
         unsigned valid=i<nv_limit-0x1000;
-        if(entry!=(valid?nv_commands+i*40:nv_missing_condition)) return 16;
+        uint32_t jip=nv_jip_lookup(i+0x1000);
+        if(entry!=(valid?nv_commands+i*40:jip?jip:nv_missing_condition)) return 16;
+        valid=valid || jip;
         unsigned count=rt_invoke(c,0x682270,1,&form);
         if(count!=(valid?M16(entry+18):0)) return 17;
         if(!valid) {

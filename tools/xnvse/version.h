@@ -1,4 +1,5 @@
 /* NVSE SDK CommandTable.cpp and CommandTable.h, runtime 1.4.0.525. */
+#include "nv_jip.h"
 unsigned nv_commands=0x1190910u, nv_limit=0x1280u, nv_end_opcode=0x1196D18u;
 /* Condition records carry a 16-bit index relative to opcode 0x1000.
  * A mod may refer to a command supplied by an absent DLL. The game's
@@ -13,9 +14,16 @@ unsigned nv_condition_entry(unsigned offset) {
         if(M32(entry+8)==0x1000u+offset/40u &&
            (!M16(entry+18) || M32(entry+20))) return entry;
     }
-    static unsigned reports;
-    if(__atomic_load_n(&reports,__ATOMIC_RELAXED)<12 &&
-       __atomic_fetch_add(&reports,1,__ATOMIC_RELAXED)<12)
+    if(offset%40u==0) {
+        uint32_t jip=nv_jip_lookup(0x1000u+offset/40u);
+        if(jip) return jip;
+    }
+    /* Report each unknown 16-bit condition once so repeated lookups
+       cannot hide other dependencies in the Android log. */
+    static unsigned seen[2048];
+    unsigned index=offset/40u;
+    if(index<65536u && !(__atomic_fetch_or(&seen[index/32],1u<<(index%32),
+                                         __ATOMIC_RELAXED)&(1u<<(index%32))))
         LOG("xNVSE: unsupported condition index 0x%X (opcode 0x%X)",offset/40u,0x1000u+offset/40u);
     return nv_missing_condition;
 }

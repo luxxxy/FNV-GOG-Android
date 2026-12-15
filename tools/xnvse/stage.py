@@ -83,11 +83,22 @@ def stage(binary):
     edit(launcher,(s[s.index('        text(mods,"NVSE"'):s.index('        File dir=PluginOrder.find')],'''        CheckBox nv=new CheckBox(this);
         nv.setText("xNVSE 6.4.9 (experimental core)");
         nv.setChecked(prefs.getBoolean("xnvse649",false));
-        nv.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("xnvse649",on).apply());
         mods.addView(nv);
+        CheckBox jip=new CheckBox(this);
+        jip.setText("JIP LN compatibility (8 native commands)");
+        jip.setChecked(prefs.getBoolean("jipSubset",false));
+        jip.setEnabled(nv.isChecked());
+        nv.setOnCheckedChangeListener((v,on)->{
+            prefs.edit().putBoolean("xnvse649",on).apply();
+            jip.setEnabled(on);
+        });
+        jip.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("jipSubset",on).apply());
+        mods.addView(jip);
+        text(mods,"Supports armor class, faction and race lists, water, difficulty, combat, always run and auto move.",14,false);
         text(mods,"Use a separate test save. Advanced hooks and DLL plugins are unsupported.",14,false);
 '''),('https://nvse.silverlock.org/','https://github.com/xNVSE/NVSE/releases/tag/6.4.9'))
     edit(java/'RuntimeOptions.java',('            set("DXVK_HUD",','''            set("NV_XNVSE",null);
+            set("NV_JIP",null);
             if(p.getBoolean("xnvse649",false)) {
                 java.io.File core=new java.io.File(context.getFilesDir(),"nvse_1_4.dll");
                 try(java.io.InputStream in=context.getAssets().open("nvse_1_4.dll");
@@ -96,6 +107,7 @@ def stage(binary):
                     int n;
                     while((n=in.read(buf))!=-1) out.write(buf,0,n);
                 }
+                if(p.getBoolean("jipSubset",false)) set("NV_JIP","1");
                 set("NV_XNVSE",core.getAbsolutePath());
             }
             set("DXVK_HUD",'''))
@@ -117,7 +129,13 @@ if __name__=='__main__':
         with zipfile.ZipFile(port/'Fallout-debug.apk') as apk:
             if hashlib.sha256(apk.read('assets/'+dll)).hexdigest()!=digest:
                 raise ValueError('xNVSE asset mismatch')
-            if b'xNVSE 6.4.9 core' not in apk.read('lib/arm64-v8a/libmain.so'):
+            native=apk.read('lib/arm64-v8a/libmain.so')
+            dex=b''.join(apk.read(n) for n in apk.namelist() if n.endswith('.dex'))
+            if b'JIP LN compatibility' not in dex or b'NV_JIP' not in dex:
+                raise ValueError('Missing JIP controls')
+            if not all(label in native for label in (b'GetArmorClass',b'GetInFactionList',b'NV_JIP')):
+                raise ValueError('Missing native JIP commands')
+            if b'xNVSE 6.4.9 core' not in native:
                 raise ValueError('Missing xNVSE integration')
     else:
         stage(Path(sys.argv[1]).resolve())

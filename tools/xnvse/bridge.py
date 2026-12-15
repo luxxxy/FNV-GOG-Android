@@ -38,6 +38,13 @@ def bridge(gen, backup):
             code, found[key] = CONDITION.subn(checked_operand,m[0])
         else:
             code, found[key] = OPERAND.subn(operand,m[0])
+        # Dispatch only registered JIP IDs. Keep all other lookups in the game.
+        if key in ('5B1120','5B1910'):
+            fn=b'nv_jip_lookup' if key=='5B1120' else b'nv_jip_name'
+            guard=(b'\n    extern unsigned '+fn+b'(unsigned);'
+                   b'\n    unsigned jip_result='+fn+b'(M32(c->r[4]+4));'
+                   b'\n    if(jip_result){ c->r[0]=jip_result; c->r[4]+=4; return; }')
+            code=code.replace(b'{',b'{'+guard,1)
         return code
 
     for file in sorted(Path(gen).glob('exe_[0-9]*.c')):
