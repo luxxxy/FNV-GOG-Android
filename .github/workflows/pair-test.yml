@@ -289,8 +289,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
           $manifest = Join-Path $env:RUNNER_TEMP 'fnv-gog-manifest.txt'
           & (Join-Path $env:ANDROID_HOME 'build-tools/34.0.0/aapt.exe') dump badging $apk | Set-Content $manifest
-          if (-not (Select-String -Path $manifest -SimpleMatch "package: name='com.tj.fallout.gog.pairtest'" -Quiet)) { throw 'APK package ID is not com.tj.fallout.gog.pairtest.' }
-          if (-not (Select-String -Path $manifest -SimpleMatch "application-label:'Fallout NVSE Test'" -Quiet)) { throw 'Incorrect test label.' }
+          if (-not (Select-String -Path $manifest -SimpleMatch "package: name='com.tj.fallout.gog.tweakstest'" -Quiet)) { throw 'APK package ID is not com.tj.fallout.gog.tweakstest.' }
+          if (-not (Select-String -Path $manifest -SimpleMatch "application-label:'Fallout NVSE Tweaks'" -Quiet)) { throw 'Incorrect test label.' }
           if ((Get-Item $apk).Length -lt 1000000) { throw 'APK is unexpectedly small.' }
           Write-Host $signature
           Write-Host "Verified test package."
@@ -299,7 +299,7 @@ jobs:
       - name: Save APK for testing
         uses: actions/upload-artifact@v4
         with:
-          name: Fallout-GOG-NVSE-pair-test
+          name: Fallout-GOG-NVSE-tweaks-test
           path: port/Fallout-debug.apk
           if-no-files-found: error
           retention-days: 30

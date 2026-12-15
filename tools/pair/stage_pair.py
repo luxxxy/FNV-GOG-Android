@@ -23,7 +23,7 @@ edit(java/'LauncherActivity.java',('        text(mods,"Use a separate test save.
         pair.setChecked(prefs.getBoolean("privatePair",false));
         pair.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("privatePair",on).apply());
         mods.addView(pair);
-        text(mods,"Requires xNVSE and both matching DLLs. Only three hooks are connected. Use a separate test save.",14,false);'''))
+        text(mods,"Requires xNVSE and both matching DLLs. Partial support including seven Stewie INI settings. Use a separate test save.",14,false);'''))
 edit(java/'RuntimeOptions.java',('            set("NV_XNVSE",null);','''            set("NV_PAIR",null);
             set("NV_XNVSE",null);'''),('                set("NV_XNVSE",core.getAbsolutePath());','''                set("NV_XNVSE",core.getAbsolutePath());
                 if(p.getBoolean("privatePair",false)){
