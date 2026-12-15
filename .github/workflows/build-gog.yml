@@ -382,6 +382,16 @@ jobs:
       - name: Stage New Vegas launcher options
         run: python tools/launcher/stage.py
 
+      - name: Translate and stage the optional xNVSE 6.4.9 core
+        shell: pwsh
+        run: |
+          curl.exe -fsSL --retry 3 https://github.com/xNVSE/NVSE/releases/download/6.4.9/nvse_6_4_9.7z -o nvse.7z
+          if ($LASTEXITCODE -ne 0) { throw 'xNVSE download failed' }
+          if ((Get-FileHash nvse.7z).Hash -ne '81fb0638f87b2c822270e37cf2ca118d39e2425f13028f9173b172c5fdb2eb88') { throw 'Unexpected xNVSE archive' }
+          7z e nvse.7z -r nvse_1_4.dll -y
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract xNVSE' }
+          python tools/xnvse/stage.py nvse_1_4.dll
+
       - name: Build with the original 0.10.4 Windows build script
         timeout-minutes: 45
         shell: pwsh
@@ -394,6 +404,10 @@ jobs:
       - name: Check packaged launcher controls and restore launcher sources
         shell: pwsh
         run: |
+          python tools/xnvse/stage.py verify
+          if ($LASTEXITCODE -ne 0) { throw 'Missing xNVSE core' }
+          python tools/xnvse/stage.py restore
+          if ($LASTEXITCODE -ne 0) { throw 'xNVSE restoration failed' }
           python tools/launcher/stage.py verify
           if ($LASTEXITCODE -ne 0) { throw 'Launcher APK verification failed.' }
           python tools/launcher/stage.py restore

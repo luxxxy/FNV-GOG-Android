@@ -1,0 +1,35 @@
+/* Host-only integration test using the port's own module loader and CPU. */
+#define main port_main
+#include "main.c"
+#undef main
+#include "rt_table.h"
+extern const FnEntry g_fn_table_nvse[];
+extern const unsigned g_fn_count_nvse;
+extern void f_5B1120(CPU *);
+static const FnEntry game[]={{0x5B1120,f_5B1120}};
+const FnModule g_modules[]={{GAME_EXE,game,0},{"nvse_1_4.dll",g_fn_table_nvse,0}};
+const unsigned g_nmodules=2;
+unsigned rt_module_count(unsigned i){return i?g_fn_count_nvse:1;}
+extern void k32_init(void),msvcrt_init(void),oblivion_shims_init(void);
+#define NV_BASE 0x0D000000u
+#include <execinfo.h>
+#include <signal.h>
+static void crash(int n){void *frames[20];backtrace_symbols_fd(frames,backtrace(frames,20),2);_Exit(128+n);}
+int main(int argc, char **argv) {
+    MEM=mmap(NULL,1ull<<32,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_NORESERVE,-1,0);
+    if(MEM==MAP_FAILED || mprotect(MEM,65536,PROT_NONE)) return 1;
+    k32_init();
+    extern void skyrim_shims_init(void); skyrim_shims_init();
+    msvcrt_init();
+    oblivion_shims_init();
+    CPU *c=rt_new_cpu();
+    rt_thread_init(c);
+    if (argc!=2) return 4;
+    load_pe(argv[1],0,GAME_EXE);
+    if(rt_invoke(c,0x5B1120,1,(uint32_t[]){0x1400})) return 8;
+    g_log_level=1;
+    signal(SIGSEGV,crash);
+    nv_start(c,"nvse_1_4.dll");
+    return nv_limit!=0x168E;
+}
+int platform_shift_down(void) {return 0;}
