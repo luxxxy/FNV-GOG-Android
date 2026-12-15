@@ -95,28 +95,55 @@ SHIM(plugin_module) {
 SHIM(plugin_strlen) { RET(ARG(0)?strlen(GSTR(ARG(0))):0,1); }
 
 /* One fiber per thread. Guest fiber switching is unsupported. */
-static _Thread_local uint32_t fls_data[128],fls_cb[128],fls_used[128];
+/* Indices and callbacks are process-wide. Only values belong to the
+ * calling thread. Odd generations are live, even generations are free.
+ * Reusing an index must not expose values left behind in other threads. */
+static pthread_mutex_t fls_lock=PTHREAD_MUTEX_INITIALIZER;
+static uint32_t fls_generation[128],fls_cb[128];
+static _Thread_local uint32_t fls_data[128],fls_seen[128];
+static uint32_t fls_current(unsigned i) {
+ return i<128 ? __atomic_load_n(&fls_generation[i],__ATOMIC_ACQUIRE) : 0;
+}
 SHIM(fls_alloc) {
- for(unsigned i=1;i<128;i++) if(!fls_used[i]){
-   fls_used[i]=1; fls_cb[i]=ARG(0); fls_data[i]=0; RET(i,1);
+ uint32_t cb=ARG(0),idx=UINT32_MAX;
+ pthread_mutex_lock(&fls_lock);
+ for(unsigned i=1;i<128;i++) {
+   uint32_t gen=fls_current(i);
+   if(gen&1) continue;
+   fls_cb[i]=cb;
+   __atomic_store_n(&fls_generation[i],gen+1,__ATOMIC_RELEASE);
+   idx=i;
+   break;
  }
- RET(-1,1);
+ pthread_mutex_unlock(&fls_lock);
+ if(idx==UINT32_MAX) rt_set_last_error(c,8);
+ RET(idx,1);
 }
 SHIM(fls_set) {
  unsigned i=ARG(0);
- if(i>=128 || !fls_used[i]) RET(0,2);
+ uint32_t gen=fls_current(i);
+ if(!(gen&1)) {rt_set_last_error(c,87); RET(0,2);}
+ fls_seen[i]=gen;
  fls_data[i]=ARG(1); RET(1,2);
 }
 SHIM(fls_get) {
  unsigned i=ARG(0);
- if(i>=128 || !fls_used[i]) {rt_set_last_error(c,87); RET(0,1);}
- rt_set_last_error(c,0); RET(fls_data[i],1);
+ uint32_t gen=fls_current(i);
+ if(!(gen&1)) {rt_set_last_error(c,87); RET(0,1);}
+ rt_set_last_error(c,0);
+ RET(fls_seen[i]==gen ? fls_data[i] : 0,1);
 }
 SHIM(fls_free) {
  unsigned i=ARG(0);
- if(i>=128 || !fls_used[i]) RET(0,1);
- uint32_t value=fls_data[i],cb=fls_cb[i];
- fls_used[i]=0;
+ pthread_mutex_lock(&fls_lock);
+ uint32_t gen=fls_current(i);
+ if(!(gen&1)) {
+   pthread_mutex_unlock(&fls_lock);
+   rt_set_last_error(c,87); RET(0,1);
+ }
+ uint32_t value=fls_seen[i]==gen ? fls_data[i] : 0,cb=fls_cb[i];
+ __atomic_store_n(&fls_generation[i],gen+1,__ATOMIC_RELEASE);
+ pthread_mutex_unlock(&fls_lock);
  if(cb && value) rt_invoke(c,cb,1,&value);
  RET(1,1);
 }
