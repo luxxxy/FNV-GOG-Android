@@ -71,6 +71,13 @@ def stage(binary):
          ('SHIM(FindFirstFileA) {','''SHIM(FindFirstFileA) {
     extern int nv_starting;
     if(nv_starting && ARG(0) && strstr(GSTR(ARG(0)),"*.dll")) RET(-1,2);'''))
+    # DLL plugins are disabled. Keep their optional log directory inactive,
+    # including the literal pair of quotes in the stock nvse_config.ini.
+    edit(runtime/'skyrim_shims.c',
+         ('r = put_str(buf, size, v, strlen(v), 0);','''extern int nv_starting;
+        if(nv_starting && !strcasecmp(app,"Logging") && !strcasecmp(key,"sPluginLogPath"))
+            v="";
+        r = put_str(buf, size, v, strlen(v), 0);'''))
     launcher=java/'LauncherActivity.java'
     s=launcher.read_text(encoding='utf-8')
     edit(launcher,(s[s.index('        text(mods,"NVSE"'):s.index('        File dir=PluginOrder.find')],'''        CheckBox nv=new CheckBox(this);

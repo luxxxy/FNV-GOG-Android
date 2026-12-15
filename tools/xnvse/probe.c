@@ -30,6 +30,21 @@ int main(int argc, char **argv) {
     g_log_level=1;
     signal(SIGSEGV,crash);
     nv_start(c,"nvse_1_4.dll");
+    /* Exercise the original 6.4.9 sscanf wrapper even without an INI.
+       Its UCRT call returns to 0D0D8964. Check for 64-bit overwrites. */
+    uint32_t out=gmalloc(8), fmt=gstrdup("%lu");
+    uint32_t args[]={gstrdup("  4294967295 trailing"),fmt,out};
+    M32(out)=0;
+    M32(out+4)=0xDEADBEEF;
+    if(rt_invoke(c,NV_BASE+0xD8940,3,args)!=1 || M32(out)!=UINT32_MAX ||
+       M32(out+4)!=0xDEADBEEF) return 14;
+    gfree(args[0]);
+    args[0]=gstrdup("invalid");
+    if(rt_invoke(c,NV_BASE+0xD8940,3,args)!=0 || M32(out)!=UINT32_MAX) return 15;
+    gfree(args[0]);
+    gfree(fmt);
+    gfree(out);
+    fprintf(stderr,"xNVSE configuration scanner passed\n");
     return nv_limit!=0x168E;
 }
 int platform_shift_down(void) {return 0;}
