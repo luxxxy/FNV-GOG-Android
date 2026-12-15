@@ -1,0 +1,939 @@
+{
+ "bAllowActivateWhileAnimPlays": [
+  [
+   "0x942000",
+   "0x94310c",
+   "0x943123",
+   {
+    "0x943120": 14,
+    "0x943121": 117
+   }
+  ]
+ ],
+ "bAllowAidAtMaxHealth": [
+  [
+   "0x701e80",
+   "0x701fab",
+   "0x701fc3",
+   {
+    "0x701fc1": 235
+   }
+  ],
+  [
+   "0x780d60",
+   "0x780de4",
+   "0x780e1f",
+   {
+    "0x780e1d": 102,
+    "0x780e1e": 144
+   }
+  ]
+ ],
+ "bAllowDuplicateControlBinds": [
+  [
+   "0xa24fc0",
+   "0xa250f2",
+   "0xa250fb",
+   {
+    "0xa250fa": 88
+   }
+  ]
+ ],
+ "bAllowPickpocketIfAlreadyCaught": [
+  [
+   "0x5fa330",
+   "0x5fa8bb",
+   "0x5fa8e6",
+   {
+    "0x5fa8e4": 235
+   }
+  ],
+  [
+   "0x608000",
+   "0x6081d7",
+   "0x608202",
+   {
+    "0x608200": 235
+   }
+  ]
+ ],
+ "bAllowVATSWhileAnimsPlay": [
+  [
+   "0x942000",
+   "0x942972",
+   "0x942990",
+   {
+    "0x942978": 1
+   }
+  ]
+ ],
+ "bAmmoLabelUseLongName": [
+  [
+   "0x7721c0",
+   "0x772354",
+   "0x772365",
+   {
+    "0x772358": 228,
+    "0x772359": 23,
+    "0x77235a": 239,
+    "0x77235b": 255
+   }
+  ]
+ ],
+ "bCharacterRadiation": [
+  [
+   "0x903620",
+   "0x903620",
+   "0x903640",
+   {
+    "0x90363e": 235
+   }
+  ]
+ ],
+ "bContainerTakeAllDoesntCloseMenu": [
+  [
+   "0x75be80",
+   "0x75c045",
+   "0x75c0ac",
+   {
+    "0x75c0a3": 73,
+    "0x75c0a4": 138,
+    "0x75c0a5": 250
+   }
+  ]
+ ],
+ "bControllerBackButtonDoesntClosePipBoy": [
+  [
+   "0x70c4a0",
+   "0x70e871",
+   "0x70e882",
+   {
+    "0x70e871": 235,
+    "0x70e872": 35
+   }
+  ]
+ ],
+ "bCripplingDoesntDisarm": [
+  [
+   "0x89a760",
+   "0x89bf2b",
+   "0x89bf42",
+   {
+    "0x89bf40": 235
+   }
+  ]
+ ],
+ "bCritChanceIgnoresFireRate": [
+  [
+   "0x646d80",
+   "0x646e03",
+   "0x646e18",
+   {
+    "0x646e0c": 15,
+    "0x646e0d": 31,
+    "0x646e0e": 0
+   }
+  ]
+ ],
+ "bDebugLockpickMenu": [
+  [
+   "0x705830",
+   "0x70584f",
+   "0x705864",
+   {
+    "0x70584f": 49,
+    "0x705850": 201,
+    "0x705851": 65,
+    "0x705852": 144
+   }
+  ]
+ ],
+ "bDetachedBeams": [
+  [
+   "0x979330",
+   "0x9793c7",
+   "0x9793cd",
+   {
+    "0x9793cb": 235
+   }
+  ]
+ ],
+ "bDisableInventoryRightClickDrop": [
+  [
+   "0x781ba0",
+   "0x781fdc",
+   "0x781ff6",
+   {
+    "0x781ff4": 235
+   }
+  ]
+ ],
+ "bDontOpenDoorsAfterLockpick": [
+  [
+   "0x5180b0",
+   "0x5184b5",
+   "0x518585",
+   {
+    "0x51856f": 131,
+    "0x518570": 196,
+    "0x518571": 16,
+    "0x518572": 137,
+    "0x518573": 255
+   }
+  ],
+  [
+   "0x78eb50",
+   "0x78f91c",
+   "0x78f936",
+   {
+    "0x78f935": 37
+   }
+  ]
+ ],
+ "bDontSetQuestWhenCompletingObjectives": [
+  [
+   "0x5ec5d0",
+   "0x5ec61e",
+   "0x5ec637",
+   {
+    "0x5ec635": 235
+   }
+  ]
+ ],
+ "bDontSetQuestWhenObjectivesAdded": [
+  [
+   "0x77a480",
+   "0x77a543",
+   "0x77a55c",
+   {
+    "0x77a55a": 235
+   }
+  ]
+ ],
+ "bEquipBrokenItems": [
+  [
+   "0x88c830",
+   "0x88cac7",
+   "0x88cad7",
+   {
+    "0x88cad5": 102,
+    "0x88cad6": 144
+   }
+  ],
+  [
+   "0x88c830",
+   "0x88cbbc",
+   "0x88cbcc",
+   {
+    "0x88cbca": 235
+   }
+  ]
+ ],
+ "bExplosionKnockdownAvoidanceUsesStrength": [
+  [
+   "0x646461",
+   "0x6464c7",
+   "0x64653b",
+   {
+    "0x6464c8": 5
+   }
+  ]
+ ],
+ "bFastTravelOverencumbered": [
+  [
+   "0x93cdf0",
+   "0x93cdf0",
+   "0x93ce58",
+   {
+    "0x93ce56": 235
+   }
+  ],
+  [
+   "0x93d660",
+   "0x93d911",
+   "0x93d944",
+   {
+    "0x93d942": 235
+   }
+  ]
+ ],
+ "bFastTravelWithEnemiesNearby": [
+  [
+   "0x93d660",
+   "0x93d660",
+   "0x93d6a1",
+   {
+    "0x93d69f": 235
+   }
+  ]
+ ],
+ "bHackTerminalsWithoutSkill": [
+  [
+   "0x966c60",
+   "0x966d34",
+   "0x966d5b",
+   {
+    "0x966d59": 102,
+    "0x966d5a": 144
+   }
+  ]
+ ],
+ "bHideAmmoLabel": [
+  [
+   "0x7721c0",
+   "0x77251c",
+   "0x772580",
+   {
+    "0x77252f": 242
+   }
+  ]
+ ],
+ "bHideEnemyMarkers": [
+  [
+   "0x779ff2",
+   "0x779ff4",
+   "0x77a002",
+   {
+    "0x779ffb": 183,
+    "0x779ffd": 4
+   }
+  ]
+ ],
+ "bHideMapMarkerFactionReputation": [
+  [
+   "0x79d000",
+   "0x79d1ee",
+   "0x79d234",
+   {
+    "0x79d232": 235
+   }
+  ]
+ ],
+ "bInvertContainerTitleScrollwheelDirection": [
+  [
+   "0x72f680",
+   "0x72f693",
+   "0x72f6a3",
+   {
+    "0x72f6a1": 124
+   }
+  ],
+  [
+   "0x75d4a0",
+   "0x75d4b3",
+   "0x75d4c3",
+   {
+    "0x75d4c1": 124
+   }
+  ]
+ ],
+ "bInvertPipboyRepairMenuSorting": [
+  [
+   "0x7b5950",
+   "0x7b5a93",
+   "0x7b5a9c",
+   {
+    "0x7b5a96": 255,
+    "0x7b5a97": 255,
+    "0x7b5a98": 255,
+    "0x7b5a99": 255
+   }
+  ],
+  [
+   "0x7b5950",
+   "0x7b5ac3",
+   "0x7b5acc",
+   {
+    "0x7b5ac6": 1,
+    "0x7b5ac7": 0,
+    "0x7b5ac8": 0,
+    "0x7b5ac9": 0
+   }
+  ]
+ ],
+ "bJumpingDoesntDropGrabbedItem": [
+  [
+   "0x942000",
+   "0x942339",
+   "0x942345",
+   {
+    "0x94233c": 15,
+    "0x94233d": 31,
+    "0x94233e": 68,
+    "0x94233f": 0
+   }
+  ]
+ ],
+ "bJumpWhileOverencumbered": [
+  [
+   "0x942000",
+   "0x94216c",
+   "0x942187",
+   {
+    "0x942181": 144,
+    "0x942182": 144,
+    "0x942183": 144,
+    "0x942184": 144,
+    "0x942185": 144,
+    "0x942186": 144
+   }
+  ]
+ ],
+ "bKeepCrosshairWhenAiming": [
+  [
+   "0x771700",
+   "0x771b58",
+   "0x771b61",
+   {
+    "0x771b5f": 235
+   }
+  ]
+ ],
+ "bDisableCombatMusic": [
+  [
+   "0x82fb70",
+   "0x82fbed",
+   "0x82fc05",
+   {
+    "0x82fc03": 235
+   }
+  ]
+ ],
+ "bDisableCompassEdgeAlpha": [
+  [
+   "0x779070",
+   "0x7796e4",
+   "0x77979f",
+   {
+    "0x77979d": 235
+   }
+  ],
+  [
+   "0x779070",
+   "0x779d9a",
+   "0x779e3f",
+   {
+    "0x779e3d": 235
+   }
+  ],
+  [
+   "0x77a000",
+   "0x77a334",
+   "0x77a346",
+   {
+    "0x77a344": 235
+   }
+  ]
+ ],
+ "bDisableExplosionInFaceIMOD": [
+  [
+   "0x9acd60",
+   "0x9ace2f",
+   "0x9acead",
+   {
+    "0x9aceab": 235
+   }
+  ]
+ ],
+ "bDisableGrenadeIndicator": [
+  [
+   "0x770430",
+   "0x770479",
+   "0x7704d6",
+   {
+    "0x7704bb": 144,
+    "0x7704bc": 144,
+    "0x7704bd": 144,
+    "0x7704be": 144,
+    "0x7704bf": 144,
+    "0x7704c0": 144,
+    "0x7704c1": 144,
+    "0x7704c2": 144
+   }
+  ]
+ ],
+ "bHostilesUseNeutralColorOnCompass": [
+  [
+   "0x77a000",
+   "0x77a30d",
+   "0x77a325",
+   {
+    "0x77a30e": 1
+   }
+  ]
+ ],
+ "bMidairFastTravel": [
+  [
+   "0x93d660",
+   "0x93da1c",
+   "0x93da2e",
+   {
+    "0x93da2c": 235
+   }
+  ]
+ ],
+ "bNoAmmoCasings": [
+  [
+   "0x523150",
+   "0x523241",
+   "0x523253",
+   {
+    "0x523251": 235
+   }
+  ]
+ ],
+ "bNoAmmoFromTakingNPCWeapon": [
+  [
+   "0x8929a0",
+   "0x892cc4",
+   "0x892ce4",
+   {
+    "0x892ce2": 235
+   }
+  ]
+ ],
+ "bNoEquippedWeaponMovementPenalty": [
+  [
+   "0x647d10",
+   "0x647d64",
+   "0x647d6a",
+   {
+    "0x647d68": 235
+   }
+  ]
+ ],
+ "bNoHackingRetryDelay": [
+  [
+   "0x766b80",
+   "0x766c03",
+   "0x766c10",
+   {
+    "0x766c0e": 102,
+    "0x766c0f": 144
+   }
+  ]
+ ],
+ "bNoHotkeyEquipSounds": [
+  [
+   "0x702000",
+   "0x702062",
+   "0x702086",
+   {
+    "0x702063": 0
+   }
+  ],
+  [
+   "0x702000",
+   "0x7020a2",
+   "0x7020c4",
+   {
+    "0x7020a3": 0
+   }
+  ]
+ ],
+ "bNoLockFailedTerminals": [
+  [
+   "0x766b80",
+   "0x76741a",
+   "0x7674d4",
+   {
+    "0x7674d2": 235
+   }
+  ]
+ ],
+ "bNoMapMarkerAddedPopup": [
+  [
+   "0x5c8620",
+   "0x5c86f2",
+   "0x5c86fa",
+   {
+    "0x5c86f8": 235
+   }
+  ]
+ ],
+ "bNoQuestCompletedPopup": [
+  [
+   "0x77a480",
+   "0x77a541",
+   "0x77a543",
+   {
+    "0x77a542": 52
+   }
+  ]
+ ],
+ "bNoQuestFailedPopup": [
+  [
+   "0x77a480",
+   "0x77a509",
+   "0x77a50b",
+   {
+    "0x77a50a": 108
+   }
+  ]
+ ],
+ "bNoRedCrosshairOnEnemies": [
+  [
+   "0x775a00",
+   "0x775a9a",
+   "0x775ae5",
+   {
+    "0x775ac9": 1
+   }
+  ],
+  [
+   "0x775a00",
+   "0x77617f",
+   "0x7761ca",
+   {
+    "0x776180": 1
+   }
+  ]
+ ],
+ "bNoScrollwheelPOVChange": [
+  [
+   "0x9445b0",
+   "0x945b53",
+   "0x945b65",
+   {
+    "0x945b63": 235
+   }
+  ],
+  [
+   "0x9445b0",
+   "0x945c04",
+   "0x945c16",
+   {
+    "0x945c14": 235
+   }
+  ]
+ ],
+ "bNoTurningAnim": [
+  [
+   "0x9445b0",
+   "0x945dac",
+   "0x945dd6",
+   {
+    "0x945dd4": 235
+   }
+  ]
+ ],
+ "bNoUnconciousMessage": [
+  [
+   "0x89d900",
+   "0x89e049",
+   "0x89e07e",
+   {
+    "0x89e07c": 235
+   }
+  ]
+ ],
+ "bPowerAttackWhileOverencumbered": [
+  [
+   "0x948310",
+   "0x9495bb",
+   "0x9495dc",
+   {
+    "0x9495d6": 144,
+    "0x9495d7": 144,
+    "0x9495d8": 144,
+    "0x9495d9": 144,
+    "0x9495da": 144,
+    "0x9495db": 144
+   }
+  ]
+ ],
+ "bQueueWeaponHolsteringWhileAnimsPlay": [
+  [
+   "0x940900",
+   "0x940b86",
+   "0x940b97",
+   {
+    "0x940b90": 14,
+    "0x940b92": 132
+   }
+  ]
+ ],
+ "bRaceMenuAllowFemaleFacialHair": [
+  [
+   "0x7af520",
+   "0x7af520",
+   "0x7af57e",
+   {
+    "0x7af572": 2
+   }
+  ]
+ ],
+ "bRemoveChemWarnOffIMOD": [
+  [
+   "0x824000",
+   "0x823f55",
+   "0x823fa2",
+   {
+    "0x823fa0": 235
+   }
+  ]
+ ],
+ "bRemoveLandingAnim": [
+  [
+   "0x895110",
+   "0x8964de",
+   "0x8964f5",
+   {
+    "0x8964f3": 235
+   }
+  ]
+ ],
+ "bRemoveQuestObjectiveAddedText": [
+  [
+   "0x5ec5d0",
+   "0x5ec646",
+   "0x5ec66a",
+   {
+    "0x5ec653": 15,
+    "0x5ec654": 31,
+    "0x5ec655": 68,
+    "0x5ec656": 0
+   }
+  ],
+  [
+   "0x7736d0",
+   "0x77376a",
+   "0x773786",
+   {
+    "0x77377e": 15,
+    "0x77377f": 31,
+    "0x773780": 68
+   }
+  ]
+ ],
+ "bScopeVisibleAPHP": [
+  [
+   "0x771700",
+   "0x771ab5",
+   "0x771ad2",
+   {
+    "0x771acc": 11
+   }
+  ]
+ ],
+ "bSeparateAlcoholEffects": [
+  [
+   "0x7de000",
+   "0x7decdb",
+   "0x7ded2c",
+   {
+    "0x7ded2a": 235
+   }
+  ],
+  [
+   "0x824c00",
+   "0x824cd1",
+   "0x824cdf",
+   {
+    "0x824cdd": 235
+   }
+  ]
+ ],
+ "bShowCaravanCardsInMiscTabs": [
+  [
+   "0x7305b3",
+   "0x7305e3",
+   "0x7305e9",
+   {
+    "0x7305e7": 102,
+    "0x7305e8": 144
+   }
+  ],
+  [
+   "0x75e75b",
+   "0x75e78b",
+   "0x75e791",
+   {
+    "0x75e78f": 102,
+    "0x75e790": 144
+   }
+  ]
+ ],
+ "bShowSneakLabelWhileStanding": [
+  [
+   "0x770430",
+   "0x770b08",
+   "0x770b1a",
+   {
+    "0x770b18": 102,
+    "0x770b19": 144
+   }
+  ]
+ ],
+ "bSkipVigorTesterSpecialPages": [
+  [
+   "0x720550",
+   "0x720550",
+   "0x720751",
+   {
+    "0x720711": 7
+   }
+  ]
+ ],
+ "bSneakAttackWithoutCrouching": [
+  [
+   "0x9b7060",
+   "0x9b7222",
+   "0x9b7233",
+   {
+    "0x9b7231": 102,
+    "0x9b7232": 144
+   }
+  ]
+ ],
+ "bSneakingDoesntForcePowerAttacks": [
+  [
+   "0x948310",
+   "0x94991e",
+   "0x949930",
+   {
+    "0x94992e": 235
+   }
+  ]
+ ],
+ "bSortUnavailableRadiosToBottom": [
+  [
+   "0x79bd70",
+   "0x79bd98",
+   "0x79bdb6",
+   {
+    "0x79bda1": 12
+   }
+  ],
+  [
+   "0x79bd70",
+   "0x79bddd",
+   "0x79bdfa",
+   {
+    "0x79bde5": 12
+   }
+  ]
+ ],
+ "bTakeAllInCompanionContainers": [
+  [
+   "0x75bc80",
+   "0x75bda3",
+   "0x75bdba",
+   {
+    "0x75bda4": 1
+   }
+  ],
+  [
+   "0x75d430",
+   "0x75d44f",
+   "0x75d45b",
+   {
+    "0x75d459": 102,
+    "0x75d45a": 144
+   }
+  ]
+ ],
+ "bVATSAutoTargetHead": [
+  [
+   "0x7ef000",
+   "0x7ef013",
+   "0x7ef052",
+   {
+    "0x7ef036": 25
+   }
+  ],
+  [
+   "0x7ef000",
+   "0x7ef099",
+   "0x7ef0c8",
+   {
+    "0x7ef0ac": 25
+   }
+  ],
+  [
+   "0x7eecb0",
+   "0x7ef3db",
+   "0x7ef428",
+   {
+    "0x7ef40c": 25
+   }
+  ],
+  [
+   "0x7eecb0",
+   "0x7ef463",
+   "0x7ef494",
+   {
+    "0x7ef478": 25
+   }
+  ],
+  [
+   "0x7f4000",
+   "0x7f42f6",
+   "0x7f433d",
+   {
+    "0x7f433b": 102,
+    "0x7f433c": 144
+   }
+  ],
+  [
+   "0x7f4000",
+   "0x7f43bf",
+   "0x7f43d7",
+   {
+    "0x7f43c5": 25
+   }
+  ],
+  [
+   "0x7f4000",
+   "0x7f4611",
+   "0x7f4659",
+   {
+    "0x7f4657": 102,
+    "0x7f4658": 144
+   }
+  ]
+ ],
+ "bVATSTargetPlayerProjectiles": [
+  [
+   "0x7f5000",
+   "0x7f501d",
+   "0x7f502d",
+   {
+    "0x7f502b": 102,
+    "0x7f502c": 144
+   }
+  ],
+  [
+   "0x7f52c0",
+   "0x7f5f5b",
+   "0x7f5f81",
+   {
+    "0x7f5f7f": 235
+   }
+  ]
+ ],
+ "bTerminalFadeTime": [
+  [
+   "0x757ea0",
+   "0x757eb2",
+   "0x757eea",
+   {
+    "0x757ebc": 84,
+    "0x757ebd": 186,
+    "0x757ebe": 15,
+    "0x757ebf": 14
+   }
+  ],
+  [
+   "0x766aa0",
+   "0x766ab2",
+   "0x766ae9",
+   {
+    "0x766abc": 84,
+    "0x766abd": 186,
+    "0x766abe": 15,
+    "0x766abf": 14
+   }
+  ]
+ ]
+}

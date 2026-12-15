@@ -23,7 +23,7 @@ edit(java/'LauncherActivity.java',('        text(mods,"Use a separate test save.
         pair.setChecked(prefs.getBoolean("privatePair",false));
         pair.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("privatePair",on).apply());
         mods.addView(pair);
-        text(mods,"Requires xNVSE and both matching DLLs. Partial support including seven Stewie INI settings. Use a separate test save.",14,false);'''))
+        text(mods,"Requires xNVSE and both matching DLLs. Partial animation and Stewie INI support. Use a separate test save.",14,false);'''))
 edit(java/'RuntimeOptions.java',('            set("NV_XNVSE",null);','''            set("NV_PAIR",null);
             set("NV_XNVSE",null);'''),('                set("NV_XNVSE",core.getAbsolutePath());','''                set("NV_XNVSE",core.getAbsolutePath());
                 if(p.getBoolean("privatePair",false)){
@@ -89,3 +89,10 @@ for suffix in 'AW':
     if(ARG(0)==0xf000000u && getenv("NV_PAIR")) p=GAME_WIN_DIR "\\Data\\NVSE\\Plugins\\kNVSE.dll";'''))
 from routes import route_files
 route_files(gen)
+
+# Record which alternatives the DLL actually selected, without reading or
+# exporting a second copy of the user's INI. Selection is not execution.
+edit(rt/'nv_start.h',('    jip_init();','''    jip_init();
+    if (getenv("NV_PAIR")) {
+#include "selected_tweaks.h"
+    }'''))

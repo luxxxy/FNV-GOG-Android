@@ -6,7 +6,7 @@ def route_files(gen):
         rt_call(c,0xE04CEF0u);
         return;
     }'''}
-    for site,orig,target in ((0xa41147,0xa37260,0xf005ca0),(0xa41160,0xa40c10,0xf005cc0)):
+    for site,orig,target in ((0x8956be,0x493800,0xf03f120),(0x4913c4,0x4938c0,0xe07cc80),(0xa41147,0xa37260,0xf005ca0),(0xa41160,0xa40c10,0xf005cc0)):
         prefix=f'M32(esp) = 0x{site+5:X}u; SPILL(); '
         call=f'f_{orig:X}(c);'
         check=f'M8(0x{site:X}u)==0xE8 && M32(0x{site+1:X}u)==0x{target-site-5:X}u'
