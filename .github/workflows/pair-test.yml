@@ -1,0 +1,305 @@
+name: GOG xNVSE pair test
+on:
+  push:
+    branches: [gog-xnvse-pair-test]
+    paths: ['tools/pair/**', '.github/workflows/pair-test.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 220
+    steps:
+      - name: Check out the GOG adaptation with translated plugin functions
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Verify the upstream baseline and reject legacy GOG code
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = "e73d948d0f1c9d468c4a75cfb84883279cbe33da"
+          $actual = (git -C port rev-parse HEAD).Trim()
+          if ($actual -ne $expected) { throw "Expected official Fallout Android 0.10.4 ($expected), found $actual." }
+          $protected = @(
+            "android/app/src/main/java/com/tj/oblivion/LauncherActivity.java",
+            "android/app/src/main/java/com/tj/oblivion/OblivionActivity.java",
+            "android/app/src/main/java/org/libsdl/app/SDLAudioManager.java",
+            "runtime/dsound.c",
+            "runtime/dshow.c",
+            "runtime/oblivion_shims.c",
+            "runtime/modules.c",
+            "runtime/kernel32.c",
+            "runtime/platform_sdl.c",
+            "runtime/xaudio2.c",
+            "runtime/marvel_shims.c",
+            "runtime/shims.c"
+          )
+          foreach ($path in $protected) {
+            $base = (git -C port rev-parse "HEAD:$path").Trim()
+            $work = (git -C port hash-object $path).Trim()
+            if ($base -ne $work) { throw "Upstream source is not pristine: $path" }
+          }
+          $legacy = @(
+            "tools/prepare_gog_shims.py",
+            "tools/regen_gen_gog.py",
+            "tools/gog_compat/runtime/gog_compat.c",
+            "tools/gog_compat/patches/gog_dsound_audio.inc"
+          )
+          foreach ($path in $legacy) {
+            if (Test-Path $path) { throw "Legacy GOG compatibility code is forbidden in this clean branch: $path" }
+          }
+          Write-Host "Verified exact upstream 0.10.4 and no legacy GOG shim implementation."
+
+      - name: Create or validate temporary test APK signing key
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'fnv-gog-signing'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $keystore = Join-Path $dir 'fnv-gog.jks'
+          $passwordFile = Join-Path $dir 'password.txt'
+          if (-not (Test-Path $keystore) -or -not (Test-Path $passwordFile)) {
+            if (Test-Path $keystore) { throw 'Signing key exists without its password file; refusing to replace it.' }
+            $bytes = New-Object byte[] 32
+            $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+            $rng.GetBytes($bytes)
+            $rng.Dispose()
+            $password = [Convert]::ToBase64String($bytes).Replace('+','A').Replace('/','B').TrimEnd('=')
+            $keytool = (Get-Command keytool -ErrorAction Stop).Source
+            & $keytool -genkeypair -v -keystore $keystore -storetype JKS -storepass $password -keypass $password -alias fnv-gog -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=Fallout GOG Android,O=FNV GOG Build' -noprompt
+            if ($LASTEXITCODE -ne 0) { throw 'Could not create temporary test signing key.' }
+            [IO.File]::WriteAllText($passwordFile, $password)
+          }
+          $password = [IO.File]::ReadAllText($passwordFile).Trim()
+          if ([string]::IsNullOrWhiteSpace($password)) { throw 'Temporary test keystore password is empty.' }
+          $keytool = (Get-Command keytool -ErrorAction Stop).Source
+          & $keytool -list -keystore $keystore -storepass $password -alias fnv-gog
+          if ($LASTEXITCODE -ne 0) { throw 'Temporary test signing key failed validation.' }
+          Add-Content $env:GITHUB_ENV "FNV_KEYSTORE_PATH=$keystore"
+          Add-Content $env:GITHUB_ENV "FNV_KEYSTORE_PASSWORD_FILE=$passwordFile"
+          Add-Content $env:GITHUB_ENV "FNV_VERSION_CODE=$env:GITHUB_RUN_NUMBER"
+          Write-Host 'Temporary test signing identity is ready.'
+
+      - name: Download the four original GOG build inputs
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: gog-build-1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force game | Out-Null
+          $required = @(
+            "FalloutNV.exe",
+            "binkw32.dll",
+            "libvorbis.dll",
+            "libvorbisfile.dll"
+          )
+          foreach ($name in $required) {
+            gh release download "$env:RELEASE_TAG" --repo "luxxxy/FNV-GOG-Android" --pattern $name --dir game
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path "game" $name))) {
+              throw "Missing required original GOG input: $name. Add it to release $env:RELEASE_TAG from the same GOG installation."
+            }
+          }
+          Write-Host "Downloaded all four original GOG PE files."
+
+      - name: Obtain the 32-bit DirectX dependency required by New Vegas
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $page = Invoke-WebRequest -Uri "https://www.microsoft.com/en-us/download/details.aspx?id=8109"
+          $match = [regex]::Match($page.Content, 'https://download\.microsoft\.com/[^"'' ]+directx_Jun2010_redist\.exe', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+          if (-not $match.Success) { throw "Could not locate Microsoft's DirectX June 2010 redistributable." }
+          $installer = Join-Path $env:RUNNER_TEMP "directx_jun2010_redist.exe"
+          Invoke-WebRequest -Uri $match.Value -OutFile $installer
+          $extract = Join-Path $env:RUNNER_TEMP "directx_jun2010"
+          New-Item -ItemType Directory -Force $extract | Out-Null
+          $process = Start-Process -FilePath $installer -ArgumentList "/Q", "/T:$extract" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "DirectX redistributable extraction failed: $($process.ExitCode)" }
+          function Get-PEMachine([string]$Path) {
+            $bytes = [IO.File]::ReadAllBytes($Path)
+            if ($bytes.Length -lt 64) { throw "File is too small to be a PE image: $Path" }
+            $peOffset = [BitConverter]::ToInt32($bytes, 0x3c)
+            if ($peOffset -lt 0 -or $peOffset + 6 -gt $bytes.Length) { throw "Invalid PE header offset in $Path" }
+            if ([BitConverter]::ToUInt32($bytes, $peOffset) -ne 0x00004550) { throw "Invalid PE signature in $Path" }
+            return [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          }
+          $gameMachine = Get-PEMachine "game/FalloutNV.exe"
+          if ($gameMachine -ne 0x014c) { throw ("Expected 32-bit FalloutNV.exe (machine 0x014c), found 0x{0:X4}" -f $gameMachine) }
+          $cabRoot = Join-Path $extract "d3dx_candidates"
+          New-Item -ItemType Directory -Force $cabRoot | Out-Null
+          $cabs = Get-ChildItem -Path $extract -Filter "*.cab" -Recurse | Where-Object { $_.Name -match "d3dx9_38" }
+          if (-not $cabs) { throw "DirectX redist did not contain a d3dx9_38 cabinet." }
+          $dll = $null
+          foreach ($cab in $cabs) {
+            $candidateDir = Join-Path $cabRoot ([IO.Path]::GetFileNameWithoutExtension($cab.Name))
+            New-Item -ItemType Directory -Force $candidateDir | Out-Null
+            & expand.exe "-F:d3dx9_38.dll" $cab.FullName $candidateDir
+            if ($LASTEXITCODE -ne 0) { continue }
+            $candidate = Join-Path $candidateDir "d3dx9_38.dll"
+            if (-not (Test-Path $candidate)) { continue }
+            $machine = Get-PEMachine $candidate
+            if ($machine -eq $gameMachine) { $dll = $candidate; break }
+          }
+          if (-not $dll) { throw "No architecture-matched d3dx9_38.dll was found." }
+          Copy-Item $dll "game/d3dx9_38.dll" -Force
+          Write-Host "Obtained the original x86 DirectX dependency."
+
+      - name: Bind the package to this exact GOG executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sha = (Get-FileHash "game/FalloutNV.exe" -Algorithm SHA1).Hash.ToLowerInvariant()
+          $env:FNV_GOG_SHA = $sha
+          Add-Content $env:GITHUB_ENV "FNV_GOG_SHA=$sha"
+          Write-Host "GOG executable SHA-1: $sha"
+          python tools/prepare_gog_package.py
+          if ($LASTEXITCODE -ne 0) { throw "Clean GOG package preparation failed." }
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android build components
+        shell: pwsh
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" "ndk;29.0.14206865"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          architecture: x64
+
+      - name: Stage JDK 17 for the upstream Windows build script
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:JAVA_HOME 'bin/java.exe'
+          if (-not (Test-Path $source)) { throw 'setup-java did not provide java.exe.' }
+          $destination = Join-Path $env:GITHUB_WORKSPACE 'port/.jdk/jdk17'
+          New-Item -ItemType Directory -Force $destination | Out-Null
+          Copy-Item -Path (Join-Path $env:JAVA_HOME '*') -Destination $destination -Recurse -Force
+          if (-not (Test-Path (Join-Path $destination 'bin/java.exe'))) { throw 'Could not stage JDK 17.' }
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install native-generation dependencies
+        shell: pwsh
+        run: |
+          python -m pip install capstone==5.0.9 pefile==2024.8.26 cryptography
+          if ($LASTEXITCODE -ne 0) { throw "Native-generation dependencies failed to install." }
+
+      - name: Audit the exact GOG PE modules and dependency graph
+        shell: pwsh
+        run: |
+          python tools/audit_gog_modules.py --report gog-pe-audit.json
+          if ($LASTEXITCODE -ne 0) { throw "Original GOG module audit failed." }
+          Get-Content gog-pe-audit.json | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - name: Generate the GOG executable and DLLs
+        run: python tools/regen_gen_gog_modules.py game
+
+      - name: Check GOG startup code
+        shell: pwsh
+        run: |
+          if (Get-ChildItem port/gen/galaxy*.c) { throw 'Unexpected Windows Galaxy code in offline build.' }
+          if (-not (Select-String -Path port/gen/exe_table.c -SimpleMatch '0xFDE590u,' -Quiet)) { throw 'GOG entry point missing.' }
+          if (-not (Select-String -Path port/gen/d3dx9_table.c -SimpleMatch '0x8367641u,' -Quiet)) { throw 'D3DX entry point missing.' }
+
+      - name: Stage the fresh GOG registry and timing shims and offline GalaxyWrp handlers
+        shell: pwsh
+        run: |
+          python tools/stage_gog_runtime.py
+          if ($LASTEXITCODE -ne 0) { throw "Could not stage the clean GOG runtime integration." }
+
+      - name: Check GOG audio callbacks and stage WAV and MP3 playback
+        shell: pwsh
+        run: |
+          foreach ($address in @('AF0400', '82F310', '82F3C0', '82F570')) {
+            if (-not (Select-String -Path port/gen/exe_table.c -SimpleMatch "0x${address}u," -Quiet)) {
+              throw "Missing GOG audio callback at $address"
+            }
+          }
+          python tools/audio/stage_audio.py
+          if ($LASTEXITCODE -ne 0) { throw 'Audio integration failed.' }
+
+      - name: Check out pinned Android GPU driver support
+        uses: actions/checkout@v4
+        with:
+          repository: bylaws/libadrenotools
+          ref: 8fae8ce254dfc1344527e05301e43f37dea2df80
+          path: gpu-driver-src
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Stage New Vegas launcher options
+        run: python tools/launcher/stage.py
+
+      - name: Translate and stage the optional xNVSE 6.4.9 core
+        shell: pwsh
+        run: |
+          curl.exe -fsSL --retry 3 https://github.com/xNVSE/NVSE/releases/download/6.4.9/nvse_6_4_9.7z -o nvse.7z
+          if ($LASTEXITCODE -ne 0) { throw 'xNVSE download failed' }
+          if ((Get-FileHash nvse.7z).Hash -ne '81fb0638f87b2c822270e37cf2ca118d39e2425f13028f9173b172c5fdb2eb88') { throw 'Unexpected xNVSE archive' }
+          7z e nvse.7z -r nvse_1_4.dll -y
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract xNVSE' }
+          python tools/xnvse/stage.py nvse_1_4.dll
+
+      - name: Verify and stage translated plugin functions
+        shell: pwsh
+        run: |
+          $src = 'tools/pair'
+          python "$src/unpack.py"
+          if ($LASTEXITCODE -ne 0) { throw 'Plugin source check failed' }
+          python "$src/stage_pair.py" port translated
+          if ($LASTEXITCODE -ne 0) { throw 'Plugin staging failed' }
+          python "$src/identity.py" port
+          if ($LASTEXITCODE -ne 0) { throw 'Test identity failed' }
+
+      - name: Build with the original 0.10.4 Windows build script
+        timeout-minutes: 100
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:FNV_KEYSTORE_PASSWORD = [IO.File]::ReadAllText($env:FNV_KEYSTORE_PASSWORD_FILE).Trim()
+          & "$env:GITHUB_WORKSPACE\build_gog_windows.bat" "$env:GITHUB_WORKSPACE\game"
+          if ($LASTEXITCODE -ne 0) { throw "Official 0.10.4 APK build failed with exit code $LASTEXITCODE." }
+
+      - name: Verify launcher, package identity and test signature
+        shell: pwsh
+        run: |
+          python tools/xnvse/stage.py verify
+          if ($LASTEXITCODE -ne 0) { throw 'xNVSE verification failed' }
+          python tools/launcher/stage.py verify
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher verification failed' }
+          python tools/pair/verify.py port/Fallout-debug.apk
+          if ($LASTEXITCODE -ne 0) { throw 'Pair verification failed' }
+          $apk = "port/Fallout-debug.apk"
+          if (-not (Test-Path $apk)) { throw 'GOG APK was not produced.' }
+          $apksigner = Join-Path $env:ANDROID_HOME 'build-tools/34.0.0/apksigner.bat'
+          $signature = & $apksigner verify --print-certs $apk 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
+          $manifest = Join-Path $env:RUNNER_TEMP 'fnv-gog-manifest.txt'
+          & (Join-Path $env:ANDROID_HOME 'build-tools/34.0.0/aapt.exe') dump badging $apk | Set-Content $manifest
+          if (-not (Select-String -Path $manifest -SimpleMatch "package: name='com.tj.fallout.gog.pairtest'" -Quiet)) { throw 'APK package ID is not com.tj.fallout.gog.pairtest.' }
+          if (-not (Select-String -Path $manifest -SimpleMatch "application-label:'Fallout NVSE Test'" -Quiet)) { throw 'Incorrect test label.' }
+          if ((Get-Item $apk).Length -lt 1000000) { throw 'APK is unexpectedly small.' }
+          Write-Host $signature
+          Write-Host "Verified test package."
+          Get-FileHash $apk -Algorithm SHA256
+
+      - name: Save APK for testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fallout-GOG-NVSE-pair-test
+          path: port/Fallout-debug.apk
+          if-no-files-found: error
+          retention-days: 30
