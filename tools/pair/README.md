@@ -1,10 +1,59 @@
-# Fallout NVSE Extended
+# Fallout NVSE Combined
 
 Experimental ARM64 build for GOG Fallout New Vegas 1.4.0.525 using the 0.10.4 Android port and xNVSE 6.4.9. This app has a separate package ID. Use a copy of your game folder and a separate save, since the selected folder is shared with any other app pointed at it.
 
 Install the matching kNVSE version 37 and lStewieAl's Tweaks 10.00 DLLs in Data/NVSE/Plugins. Enable xNVSE and the combined test option in Mods. If the DLLs are absent or differ from the tested versions the app falls back to the core. The test can create a missing Stewie INI and the plugin can populate it. Disable the combined option if startup fails.
 
 The source archives contain statically translated C for these two plugins. The original DLLs remain required on the device. Credit goes to the [kNVSE authors](https://github.com/korri123/kNVSE) and [lStewieAl](https://www.nexusmods.com/newvegas/mods/66347). No arbitrary DLL loading is supported. The original three actor and animation hooks remain connected. Host tests verified command lookup and synthetic actor and animation cases. Full mod behavior and device stability remain unverified.
+
+## Native plugin commands
+
+Select xNVSE and the desired command groups under Mods. These functions are implemented in the Android runtime. The Windows JIP LN, JohnnyGuitar, and ShowOff DLLs are not executed. The combined build keeps the resource cleanup guard and supports 36 JIP LN commands, 9 JohnnyGuitar commands and 12 ShowOff commands. This is partial compatibility. Plugin installation checks, arbitrary Windows DLL hooks and full PC behavior remain unsupported.
+
+The table covers the 40 additions. All support scripts. A check in the last column indicates support in game conditions as well. Local tests compared the new queries with the original DLLs across four synthetic states, using stand-ins for game engine calls. Test with separate saves before adopting this version.
+
+| Group | Command | Opcode | Conditions |
+| --- | --- | --- | --- |
+| JIP LN | `GetIsPoisoned` | `0x2605` | ✓ |
+| JIP LN | `GetActorProcessingLevel` | `0x2734` | — |
+| JIP LN | `GetActorLightAmount` | `0x273b` | ✓ |
+| JIP LN | `GetActorAlpha` | `0x273c` | — |
+| JIP LN | `GetActorDiveBreath` | `0x273d` | — |
+| JIP LN | `GetPCDetectionState` | `0x274a` | ✓ |
+| JIP LN | `GetTeammateUsingAmmo` | `0x275a` | — |
+| JIP LN | `IsAttacking` | `0x2769` | ✓ |
+| JIP LN | `GetPCUsingScope` | `0x276a` | ✓ |
+| JIP LN | `GetFallTimeElapsed` | `0x276c` | — |
+| JIP LN | `GetFallTimeRemaining` | `0x276d` | — |
+| JIP LN | `GetPCUsingIronSights` | `0x277a` | ✓ |
+| JIP LN | `GetCurrentAmmoRounds` | `0x27a2` | — |
+| JIP LN | `GetIsRagdolled` | `0x27ad` | ✓ |
+| JIP LN | `IsInAir` | `0x27b5` | ✓ |
+| JIP LN | `GetHitHealthDamage` | `0x2802` | — |
+| JIP LN | `GetHitLimbDamage` | `0x2803` | — |
+| JIP LN | `IsInCharGen` | `0x282a` | ✓ |
+| JIP LN | `GetWaterImmersionPerc` | `0x2830` | ✓ |
+| JIP LN | `IsFleeing` | `0x283c` | ✓ |
+| JIP LN | `GetTargetUnreachable` | `0x2849` | ✓ |
+| JIP LN | `IsInKillCam` | `0x287c` | ✓ |
+| JIP LN | `GetActorGravityMult` | `0x28e7` | — |
+| JIP LN | `GetHitBaseWeaponDamage` | `0x290a` | — |
+| JIP LN | `GetHitFatigueDamage` | `0x290b` | — |
+| JohnnyGuitar | `GetBaseScale` | `0x3135` | ✓ |
+| JohnnyGuitar | `GetDefaultHeapSize` | `0x3141` | — |
+| JohnnyGuitar | `GetRunSpeed` | `0x3162` | — |
+| JohnnyGuitar | `IsCompassHostile` | `0x3187` | — |
+| JohnnyGuitar | `GetLocationSpecificLoadScreensOnly` | `0x31af` | ✓ |
+| JohnnyGuitar | `GetMoonPhase` | `0x31e6` | — |
+| ShowOff | `GetPCHasSleepWaitOverride` | `0x3c97` | ✓ |
+| ShowOff | `IsEquippedWeaponMelee` | `0x3c9e` | ✓ |
+| ShowOff | `IsEquippedWeaponRanged` | `0x3ca0` | ✓ |
+| ShowOff | `GetNumQueuedCornerMessages` | `0x3ca4` | ✓ |
+| ShowOff | `GetEquippedWeaponType` | `0x3ccc` | ✓ |
+| ShowOff | `GetCalculatedMaxCarryWeight` | `0x3ccf` | ✓ |
+| ShowOff | `IsTemporaryReference` | `0x3cdc` | ✓ |
+| ShowOff | `GetPCHasScriptedFastTravelOverride` | `0x3cdd` | ✓ |
+| ShowOff | `GetLevelUpMenuCurrentPage` | `0x3ce9` | — |
 
 ## Optional Stewie settings
 
