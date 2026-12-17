@@ -1,4 +1,4 @@
-# Fallout NVSE Combined
+# Fallout NVSE Plus
 
 Experimental ARM64 build for GOG Fallout New Vegas 1.4.0.525 using the 0.10.4 Android port and xNVSE 6.4.9. This app has a separate package ID. Use a copy of your game folder and a separate save, since the selected folder is shared with any other app pointed at it.
 
@@ -6,14 +6,26 @@ Install the matching kNVSE version 37 and lStewieAl's Tweaks 10.00 DLLs in Data/
 
 The source archives contain statically translated C for these two plugins. The original DLLs remain required on the device. Credit goes to the [kNVSE authors](https://github.com/korri123/kNVSE) and [lStewieAl](https://www.nexusmods.com/newvegas/mods/66347). No arbitrary DLL loading is supported. The original three actor and animation hooks remain connected. Host tests verified command lookup and synthetic actor and animation cases. Full mod behavior and device stability remain unverified.
 
+## Input support
+
+Plus adds eight JIP LN queries. The six axis commands read the last player-one XInput sample including touch and controller input. The two dead zone commands report the JIP defaults. Custom dead zone setters and console printing are unsupported.
+
 ## Native plugin commands
 
-Select xNVSE and the desired command groups under Mods. These functions are implemented in the Android runtime. The Windows JIP LN, JohnnyGuitar, and ShowOff DLLs are not executed. The combined build keeps the resource cleanup guard and supports 36 JIP LN commands, 9 JohnnyGuitar commands and 12 ShowOff commands. This is partial compatibility. Plugin installation checks, arbitrary Windows DLL hooks and full PC behavior remain unsupported.
+Select xNVSE and the desired command groups under Mods. These functions are implemented in the Android runtime. The Windows JIP LN, JohnnyGuitar, and ShowOff DLLs are not executed. The combined build keeps the resource cleanup guard and supports 44 JIP LN commands, 9 JohnnyGuitar commands and 12 ShowOff commands. This is partial compatibility. Plugin installation checks, arbitrary Windows DLL hooks and full PC behavior remain unsupported.
 
-The table covers the 40 additions. All support scripts. A check in the last column indicates support in game conditions as well. Local tests compared the new queries with the original DLLs across four synthetic states, using stand-ins for game engine calls. Test with separate saves before adopting this version.
+The table covers the 48 additions. All support scripts. A check in the last column indicates support in game conditions as well. Local tests compared the first 40 queries with the original DLLs across four synthetic states, using stand-ins for game engine calls. Test with separate saves before adopting this version.
 
 | Group | Command | Opcode | Conditions |
 | --- | --- | --- | --- |
+| JIP LN | `GetLeftStickX` | `0x2205` | ✓ |
+| JIP LN | `GetLeftStickY` | `0x2206` | ✓ |
+| JIP LN | `GetRightStickX` | `0x2207` | ✓ |
+| JIP LN | `GetRightStickY` | `0x2208` | ✓ |
+| JIP LN | `GetLeftTrigger` | `0x2209` | ✓ |
+| JIP LN | `GetRightTrigger` | `0x220a` | ✓ |
+| JIP LN | `GetDeadZoneLS` | `0x220b` | — |
+| JIP LN | `GetDeadZoneRS` | `0x220c` | — |
 | JIP LN | `GetIsPoisoned` | `0x2605` | ✓ |
 | JIP LN | `GetActorProcessingLevel` | `0x2734` | — |
 | JIP LN | `GetActorLightAmount` | `0x273b` | ✓ |

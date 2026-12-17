@@ -12,7 +12,7 @@ def change(path,*pairs):
         text=text.replace(key,value)
     path.write_text(text,encoding='utf-8',newline='\n')
 commands=json.loads((src/'commands.json').read_text())
-assert len(set(row[1] for row in commands))==len(commands)==40
+assert len(set(row[1] for row in commands))==len(commands)==48
 rows=[' X(%s,%s,"%s",%s,0)'%(name,op,alias,ref) for name,op,alias,ref,cond in commands]
 script=' || '.join('cmd->op=='+op for name,op,alias,ref,cond in commands if not cond)
 shutil.copyfile(src/'queries.h',rt/'queries.h')
@@ -28,7 +28,7 @@ change(rt/'nv_jip.h',
  ('M32(p+32)=rt_thunk(cmd->eval,cmd->name);\n        M32(p+36)=1;',
   'if (!('+script+')) {\n            M32(p+32)=rt_thunk(cmd->eval,cmd->name);\n            M32(p+36)=1;\n        }'))
 change(java,
- ('JIP LN compatibility (11 commands)','JIP LN compatibility (36 commands)'),
+ ('JIP LN compatibility (11 commands)','JIP LN compatibility (44 commands)'),
  ('JohnnyGuitar compatibility (3 commands)','JohnnyGuitar compatibility (9 commands)'),
  ('ShowOff compatibility (3 commands)','ShowOff compatibility (12 commands)'),
  ('Life state, quest failure and Pip-Boy mode.','Life state, quests, speed, scale, compass and menu queries.'),
@@ -52,3 +52,10 @@ for path in (port/'gen').glob('exe_[0-9]*.c'):
     }'''))
     matched+=1
 if matched!=1: raise ValueError('Expected one command lookup')
+# Capture only the state the game actually polls, after touch and motion mixing.
+key='    M16(g + 14) = (uint16_t)ry;'
+change(rt/'input.c',(key,key+'''
+    if (idx == 0) {
+        extern void nv_capture_pad(int,int,int,int,int,int);
+        nv_capture_pad(lx,ly,rx,ry,lt,rt);
+    }'''))

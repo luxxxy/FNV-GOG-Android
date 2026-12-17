@@ -278,5 +278,61 @@
   "GetLevelUpMenuPage",
   0,
   false
+ ],
+ [
+  "GetLeftStickX",
+  "0x2205",
+  "GetLSX",
+  0,
+  true
+ ],
+ [
+  "GetLeftStickY",
+  "0x2206",
+  "GetLSY",
+  0,
+  true
+ ],
+ [
+  "GetRightStickX",
+  "0x2207",
+  "GetRSX",
+  0,
+  true
+ ],
+ [
+  "GetRightStickY",
+  "0x2208",
+  "GetRSY",
+  0,
+  true
+ ],
+ [
+  "GetLeftTrigger",
+  "0x2209",
+  "GetLTr",
+  0,
+  true
+ ],
+ [
+  "GetRightTrigger",
+  "0x220a",
+  "GetRTr",
+  0,
+  true
+ ],
+ [
+  "GetDeadZoneLS",
+  "0x220b",
+  "",
+  0,
+  false
+ ],
+ [
+  "GetDeadZoneRS",
+  "0x220c",
+  "",
+  0,
+  false
  ]
 ]

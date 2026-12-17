@@ -1,3 +1,22 @@
+/* Each script reads one axis. Keep the latest XInput values independent
+ * of the querying thread and avoid extra polls or synthetic input events. */
+static int nv_pad_axes[6];
+void nv_capture_pad(int lx,int ly,int rx,int ry,int lt,int rt) {
+    const int state[]={lx,ly,rx,ry,lt,rt};
+    for(unsigned i=0;i<6;i++)
+        __atomic_store_n(&nv_pad_axes[i],state[i],__ATOMIC_RELAXED);
+}
+static double nv_pad_value(unsigned axis) {
+    const int left=7849, right=8689;
+    if(axis>=6) return (axis==6?left:right)*(1.0/32767);
+    int v=__atomic_load_n(&nv_pad_axes[axis],__ATOMIC_RELAXED);
+    if(axis>=4) return v*(1.0/255);
+    int dz=axis<2?left:right;
+    /* The negative half of a signed XInput axis has one extra step. */
+    if(v>dz) return (v-dz)*(1.0/(32767-dz));
+    if(v< -dz-1) return (v+dz+1)*(1.0/(32767-dz));
+    return 0;
+}
 /* GOG 1.4.0.525. Run read-only queries against the active game state.
  * Validate virtual dispatch against the port's compiled function table. */
 extern int nv_game_target(uint32_t addr);
@@ -24,6 +43,7 @@ static double nv_read_float(CPU *c,uint32_t self,uint32_t fn,int argc,const uint
     return value;
 }
 static double nv_query(CPU *c,unsigned op,uint32_t ref) {
+    if(op>=0x2205 && op<=0x220C) return nv_pad_value(op-0x2205);
     uint32_t player=M32(0x11DEA3C), hud=M32(0x11D96C0);
     uint32_t proc=jip_actor(ref)?M32(ref+0x68):0;
     if(!jip_ptr(proc)) proc=0;

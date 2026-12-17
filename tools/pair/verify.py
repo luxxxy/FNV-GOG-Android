@@ -13,7 +13,7 @@ with ZipFile(sys.argv[1]) as apk:
     for name,*_ in native_queries:
         if name.encode()+b'\0' not in native:
             raise SystemExit('Missing native command '+name)
-    for label in (b'JIP LN compatibility (36 commands)',b'JohnnyGuitar compatibility (9 commands)',b'ShowOff compatibility (12 commands)'):
+    for label in (b'JIP LN compatibility (44 commands)',b'JohnnyGuitar compatibility (9 commands)',b'ShowOff compatibility (12 commands)'):
         if label not in dex: raise SystemExit('Incorrect compatibility counts')
     forbidden={'nvse_stewie_tweaks.dll','knvse.dll','jip_nvse.dll','johnnyguitar.dll','showoffnvse.dll','nvse.zip'}
     if any(n.lower().split('/')[-1] in forbidden for n in apk.namelist()):
